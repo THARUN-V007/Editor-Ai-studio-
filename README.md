@@ -1,26 +1,21 @@
 # Tharun AI Studio V1
 
-> **Archived V1 Snapshot — Active Dashboard Development Frozen.**  
-> Preserved as a documented, developer-accessible reference repository. The original creator plans to explore a simpler prompt-driven workflow separately. **Phase 6+ features are NOT implemented in V1.**
+> **Status: Phase 5B.4 Checkpoint — Technically Complete, Awaiting Human Workflow Acceptance.**  
+> Local-first, AI-assisted standalone video editing application with an interactive dashboard. Phases 6–10 are planned and **not yet implemented**.
 
-A locally hosted, human-in-the-loop AI video editing studio built for **Tamil / Tanglish** narrative videos, short vlogs, and long vlogs on Windows with zero mandatory paid APIs.
+Tharun AI Studio V1 helps creators edit **Tamil / Tanglish** narrative videos, short-form daily-life vlogs, and long-form entertainment vlogs on Windows with zero mandatory paid APIs, non-destructive timelines, and explicit human approval gates.
 
 ---
 
-## 1. Main Functionality (Actually Implemented in V1)
+## 1. Complete V1 Product Vision
 
-- **Speech Segmentation & Transcription Handoff (Phase 4.7):** Silero VAD speech segmentation, batched WAV preparation for manual **Gemini Web** Tamil/Tanglish transcription + English translation, strict exact-ID JSON validation, selective retry, and local timestamp merging.
-- **Adaptive Visual Intelligence (Phases 4.8 / 4.8.10 / 4.8.11):** PyAV streaming 4K metadata/VFR/scene/motion analysis, adaptive keyframe coverage with genre-aware gap limits, contact sheets, and cached 480p inspection clip extraction.
-- **Antigravity CLI / ACP Integration (Phases 4.8A / 4.8A.4):** Local subprocess JSON-RPC client (`acp_client.py`), persistent per-project sessions, structured proposal validation, quota monitoring, dynamic model routing, explicit human approval ledger (`approval_manager.py`), and safe local executor.
-- **AI Creative Editing Director (Phase 4.9):** Combines transcripts, visual signals, genre reference profiles, and user preferences into reviewable proposals with conflict detection.
-- **Non-Destructive Timeline Engine (Phase 4.10):** Rational-arithmetic source/assembly/edited timelines, ripple/gap cuts, mute, protected intervals, versioned undo/redo/restore history, and VFR-accurate A/V offset handling.
-- **Local Web Dashboard (Phases 4.11 – 5B.4):** Loopback Starlette API (`127.0.0.1:8765`) + native HTML/CSS/JS frontend featuring build-mismatch detection, canonical proposal lifecycle, semantic duplicate suppression, user-friendly labels, execution receipts, job deduplication, activity history, and stock/factual asset provider settings.
-- **Visual Editing, Assets & Incremental Previews (Phases 5 – 5B.4):**
-  - Central **Operation Capability Registry** (`scripts/visual_editing/operation_registry.py`).
-  - Independent publishing destination, aspect ratio, and composition mode.
-  - Native C `libswscale` PyAV compositor (`compositor.py` v5.2.0) supporting smooth zooms, framing crops, static image/meme overlays, **moving-video B-roll cutaways/overlays/PiP** (narration preserved, asset audio muted by default), and **Remotion** transparent PNG-sequence overlays (`motion-engine/`).
-  - Content-addressed **6s incremental chunk preview cache** (`incremental_preview.py`) with lossless FFmpeg `-c copy` / PyAV packet remuxing (`20.96s` cold → `0.075s` unchanged hit → `11.96s` single-chunk edit on 12s `480×270` 15fps fixture).
-  - Asset registry (`SHA-256` dedup), Wikimedia Commons (no key), Pixabay & Pexels adapters (keys user-supplied), SSRF-safe URL paste importer (`remote_import.py`), and base64 browser file upload.
+The intended complete V1 application supports:
+- Project creation, multi-clip source import (`raw/` strictly read-only), and independent publishing destination, aspect ratio, resolution, FPS, and composition selection.
+- Tamil/Tanglish narration (with occasional English/Hindi) via Silero VAD + manual **Gemini Web** transcription handoff.
+- Landscape & portrait footage (`4K30`, `1080p30`, `1080p60`, and VFR).
+- AI-assisted creative planning, prompt-based editing, manual multi-track timeline controls, smooth scrubbing, non-destructive revisions, and individual/grouped human approvals.
+- Stock footage (Pixabay/Pexels/Wikimedia Commons), factual imagery, memes, overlays, and reusable **Remotion** motion graphics.
+- *(Planned Phases 6–10)* Audio cleanup, BGM/SFX & intelligent ducking; colour correction & grading; animated natural English captions (generated post-timeline approval); production multi-track dashboard polish; source-resolution final export & approval-gated cloud archival (`~5 TB`).
 
 ## 2. System Architecture Overview
 
@@ -40,23 +35,23 @@ flowchart LR
     COMP --> INC["6s Incremental Preview Cache"]
 ```
 
-## 3. Technology Stack & Hardware Target
+## 3. Technology Stack & Hardware Recommendations
 
 | Layer | Technology |
 | :--- | :--- |
-| **Backend & API** | Python `3.14` (`.venv`), Starlette `1.11.2`, Uvicorn `0.58.0` |
-| **Media & Vision** | PyAV `19.1.0`, OpenCV `5.1.0`, NumPy `2.5.5`, Pillow `13.0.0`, PySceneDetect `0.7.4`, FFmpeg (optional) |
-| **Audio / VAD** | `faster-whisper 1.2.1` (Silero VAD only), `soundfile`, `librosa` |
-| **Motion Graphics** | Node.js + **Remotion `4.0.550`** (`motion-engine/`) |
-| **Frontend** | Zero-build ES6 / HTML5 / CSS3 served on `http://127.0.0.1:8765` |
+| **Backend / API** | Python `3.14` (`.venv`), Starlette `1.11.2`, Uvicorn `0.58.0` |
+| **Media / Vision** | PyAV `19.1.0`, OpenCV `5.1.0`, NumPy `2.5.5`, Pillow `13.0.0`, PySceneDetect `0.7.4`, FFmpeg (optional) |
+| **Audio / VAD** | `faster-whisper 1.2.1` (Silero VAD only), `soundfile`, `librosa`, `scipy` |
+| **Motion Graphics** | Node.js + Remotion `4.0.550` (`motion-engine/`) |
+| **Frontend** | Zero-build ES6 / HTML5 / CSS3 on `http://127.0.0.1:8765` |
 | **AI / Transcription** | Antigravity CLI/ACP (Google OAuth) + Gemini Web (manual upload/JSON import) |
 
 **Reference Development Hardware:** Windows 10/11, Intel Core i5 13th Gen HX, NVIDIA RTX 4050 Laptop GPU (6 GB VRAM), 16 GB RAM, ~130 GB local editing storage allocation.
 
-## 4. Quick Setup & Launch
+## 4. Installation & Launch
 
 ```powershell
-# 1. Create Python virtual environment & install pinned dependencies
+# 1. Create Python virtual environment & install pinned packages
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 
@@ -65,58 +60,61 @@ cd motion-engine
 npm ci
 cd ..
 
-# 3. (Optional) Configure stock API keys
-Copy-Item .env.example .env
-# Or enter Pixabay / Pexels keys in Dashboard -> Settings & Storage (saved to ignored config/local_tools.json)
+# 3. Configure optional stock API keys (NOTE: .env is NOT auto-loaded in V1!)
+# Either set process environment variables (PIXABAY_API_KEY / PEXELS_API_KEY), OR
+# enter keys in Dashboard -> Settings & Storage (saved to gitignored config/local_tools.json).
+# Wikimedia Commons requires NO API key.
 
-# 4. Launch the local dashboard (binds strictly to 127.0.0.1:8765)
+# 4. Launch dashboard (strictly loopback 127.0.0.1:8765)
 .venv\Scripts\python.exe scripts\launch_dashboard.py
 ```
 
-Open **`http://127.0.0.1:8765`**.
+> **Configuration note:** Although `python-dotenv` is present in `requirements-lock.txt`, no Python module in V1 calls `load_dotenv()`. `.env.example` is provided as a variable reference only. Set keys via process environment variables or the dashboard **Settings & Storage** panel.
 
 ## 5. Typical Editing Workflow
 
-1. Create a project and import a local video reference (`Projects` tab — `raw/` is never modified).
-2. Configure publishing destination, aspect ratio, FPS, and composition mode independently.
-3. Segment audio (`scripts/segment_audio.py`), prepare Gemini Web batches (`scripts/prepare_gemini_batches.py`), paste transcription JSON (`Transcription` tab), and merge timestamps (`scripts/import_transcript.py`).
-4. Run **Get Editing Suggestions** (or load a Creative Director plan).
-5. Review recommendations using friendly status labels; approve cuts/zooms/graphics; source or upload assets for any `Waiting for Footage / Image` items.
+1. Create a project (`Projects` tab) and import a read-only local media reference.
+2. Select publishing destination, aspect ratio, FPS, and composition mode independently.
+3. Segment audio (`scripts/segment_audio.py`), prepare Gemini Web batches (`scripts/prepare_gemini_batches.py`), import JSON (`Transcription` tab), and merge timestamps (`scripts/import_transcript.py`).
+4. Click **Get Editing Suggestions** (or load a Creative Director plan).
+5. Review friendly cards; **Approve** desired edits; search, paste URL, or upload assets for `Waiting for Footage / Image` items.
 6. Click **Apply Changes & Update Preview** to commit non-destructive revisions and render the unified **Current Edit** preview.
 
-## 6. Running Tests
+## 6. Test Execution & Fixture Classification
 
 ```powershell
-# Self-contained suites verified on a clean clone (no private fixtures required):
-.venv\Scripts\python.exe scripts\agent_integration\test_mock_acp.py
-.venv\Scripts\python.exe scripts\timeline\test_timeline.py
-.venv\Scripts\python.exe scripts\visual_editing\test_phase5.py
+# Self-contained suites (verified passing on a clean clone):
+.venv\Scripts\python.exe scripts\agent_integration\test_mock_acp.py     # 8/8
+.venv\Scripts\python.exe scripts\timeline\test_timeline.py              # 4/4
+.venv\Scripts\python.exe scripts\visual_editing\test_phase5.py          # 5/5
 ```
 
-> **Note on private fixtures:** Some end-to-end tests (`scripts/agent_integration/test_hardening_48a4.py`, `dashboard/test_dashboard.py`, `dashboard/test_phase5b*.py`, `scripts/visual_editing/test_phase5a.py`, `scripts/creative_director/test_creative_director.py`) reference excluded private video/cache files (`raw/phase4_real_test.mp4`, `cache/segments/phase4_real_test/manifest.json`, `projects/phase4_real_test/`). See **[docs/PROJECT_DEVELOPMENT_GUIDE.md](docs/PROJECT_DEVELOPMENT_GUIDE.md)** for full fixture details and reproduction notes.
+Tests requiring excluded private development fixtures (`raw/phase4_real_test.mp4`, `cache/segments/phase4_real_test/manifest.json`, `projects/phase4_real_test/`) are documented in **[docs/PROJECT_DEVELOPMENT_GUIDE.md](docs/PROJECT_DEVELOPMENT_GUIDE.md)**.
 
-## 7. Current Status & Known Limitations
+## 7. Implementation Status & Roadmap
 
-- **Latest implemented phase:** **Phase 5B.4** (`66/66` deterministic tests + `5/5` Chrome CDP tests passed on the local dev machine prior to archiving). **Human workflow acceptance was frozen** to preserve V1 as-is.
-- **Known limitations:**
-  - Pixabay and Pexels API keys are **user-supplied** (not included); Wikimedia Commons requires no key.
-  - Harmless Windows `ProactorEventLoop` `WinError 10054` callbacks appear in terminal logs when browsers abort speculative HTTP `206` Range requests.
-  - Active dashboard development is discontinued in V1.
-- **Not implemented (Deferred Roadmap):**
-  - **Phase 6:** Audio cleanup, noise reduction, BGM, SFX, and automatic ducking.
-  - **Phase 7:** Colour correction and grading.
-  - **Phase 8:** Animated English captions (generated after final edited timeline approval).
-  - **Phase 9–10:** Polish, cloud archiving, and full **source-resolution `Export Final Video`** (never upscaling 480p previews).
+- **Current Checkpoint:** **Phase 5B.4** — technically complete, awaiting human workflow acceptance (`66/66` deterministic + `5/5` Chrome CDP tests passed on the local development machine prior to publication).
+- **Planned (Not Implemented):**
+  - **Remaining Phase 5B.4 validation** (`TD-01`–`TD-04`, live stock APIs, real Remotion overlay check)
+  - **Phase 6:** Intelligent audio engine (cleanup, BGM, SFX, ducking)
+  - **Phase 7:** Colour correction and grading
+  - **Phase 8:** Animated English captions (post-timeline approval)
+  - **Phase 9:** Production multi-track dashboard polish
+  - **Phase 10:** Source-resolution `Export Final Video` & approval-gated cloud archival
 
-## 8. Documentation & License
+## 8. Key Documentation
 
-- **Complete Developer Handover Guide:** **[docs/PROJECT_DEVELOPMENT_GUIDE.md](docs/PROJECT_DEVELOPMENT_GUIDE.md)**
-- **Authoritative Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
-- **Project Status:** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)
-- **Phase Reports:** [docs/reports/](docs/reports/)
-- **Agent Rules:** [.agents/rules/project-instructions.md](.agents/rules/project-instructions.md)
-- **License:** Existing repository **[LICENSE](LICENSE)** (Apache License 2.0) is preserved. Third-party dependencies retain their own respective licenses (`requirements-lock.txt`, `motion-engine/package-lock.json`, `motion-engine/skills-lock.json`). Do not redistribute third-party media or creator reference clips without permission.
+- **Master Developer Handover Guide:** [docs/PROJECT_DEVELOPMENT_GUIDE.md](docs/PROJECT_DEVELOPMENT_GUIDE.md)
+- **Complete Remaining Roadmap (Phases 5B.4–10):** [docs/V1_IMPLEMENTATION_ROADMAP.md](docs/V1_IMPLEMENTATION_ROADMAP.md)
+- **Technical Debt & Known Risks:** [docs/V1_TECHNICAL_DEBT.md](docs/V1_TECHNICAL_DEBT.md)
+- **Current Checkpoint Status:** [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)
+- **Architecture Specification:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Permanent Rules & Creative Standards:** [.agents/rules/project-instructions.md](.agents/rules/project-instructions.md)
+- **Historical Phase Reports:** [docs/reports/](docs/reports/)
+- **Creator Reference Profiles:** [config/creator-reference-profiles.md](config/creator-reference-profiles.md)
 
-## 9. Contributing
+## 9. License & Contributing
 
-Active development on V1 is frozen. Fork or branch from `main` to experiment with Phase 6+ features, refactor the frontend, or extract standalone Python editing modules into a simpler prompt-driven workflow.
+Licensed under the existing repository **[LICENSE](LICENSE)** (Apache License 2.0). Third-party packages retain their own licenses (`requirements-lock.txt`, `motion-engine/package-lock.json`, `motion-engine/skills-lock.json`). Do not redistribute third-party media or creator reference clips without permission.
+
+To contribute or continue V1, start with [docs/V1_IMPLEMENTATION_ROADMAP.md](docs/V1_IMPLEMENTATION_ROADMAP.md) and [docs/V1_TECHNICAL_DEBT.md](docs/V1_TECHNICAL_DEBT.md).

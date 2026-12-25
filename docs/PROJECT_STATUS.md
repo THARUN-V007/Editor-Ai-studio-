@@ -1,35 +1,32 @@
-# Tharun-AI-Studio — Project Status
+# Tharun AI Studio V1 — Project Status
 
-**Architecture:** Enhanced Plan C (local-first AI editing app + Antigravity ACP + Python/FFmpeg/PyAV/Remotion; `₹0` additional budget; max `130 GB` storage).
-**Authoritative Spec:** [ARCHITECTURE.md](ARCHITECTURE.md) | **Rules:** [project-instructions.md](.agents/rules/project-instructions.md) | **Profiles:** [creator-reference-profiles.md](config/creator-reference-profiles.md)
+**Current Checkpoint:** **Phase 5B.4 — Technically Complete, Awaiting Human Workflow Acceptance.**  
+**Product Vision:** Standalone local-first AI-powered video editing application with an interactive dashboard (`127.0.0.1:8765`, `₹0` additional budget, `130 GB` local allocation).  
+**Authoritative Docs:** [README.md](../README.md) · [ARCHITECTURE.md](../ARCHITECTURE.md) · [PROJECT_DEVELOPMENT_GUIDE.md](PROJECT_DEVELOPMENT_GUIDE.md) · [V1_IMPLEMENTATION_ROADMAP.md](V1_IMPLEMENTATION_ROADMAP.md) · [V1_TECHNICAL_DEBT.md](V1_TECHNICAL_DEBT.md)
 
 ## Phase Progress
-- **Completed:** Phases `1`–`5`, `5B`–`5B.3`, **`5B.4`** (**TECHNICALLY COMPLETE — AWAITING HUMAN WORKFLOW ACCEPTANCE** — optional missing assets never block `Apply Changes & Update Preview`, Pixabay primary adapter + Settings provider UI (`config/local_tools.json` gitignored), Remotion adapters (`AnimatedTextEmphasis`, `QuoteReveal`, `LowerThird`), content-addressed incremental preview cache (`20.96s` cold / `0.075s` hit / `11.96s` 1-chunk edit), duplicate suppression in prompt & active queue (`27` active / `16` hidden), **`66/66` deterministic + `5/5` Chrome CDP tests passed**).
-- **Next Phase:** **Phase 6** — BGM, SFX, audio cleanup, intelligent ducking and mixing *(hold until user reviews & accepts Phase 5B.4)*.
-- **Remaining:** `6`, `7`, `8`, `9`, `10`.
+- **Implemented through Phase 5B.4:**
+  - Phases `1`–`3`: Environment, `.venv` (`Python 3.14`), `motion-engine/` (`Remotion 4.0.550`).
+  - Phase `4.7`: Silero VAD segmentation & Gemini Web manual handoff (**human-verified**, `11/11` approved).
+  - Phases `4.8` / `4.8.10` / `4.8.11`: Adaptive keyframes, gap coverage, `1.099s` proxy clip extractor.
+  - Phases `4.8A` / `4.8A.4`: Live `agy 1.6.1` ACP integration, approvals, routing, quota gate.
+  - Phase `4.9`: Creative Director, genre profiles, conflict validator.
+  - Phase `4.10`: Non-destructive rational timeline engine, VFR raw-PTS sync (`|V-A| = 0.01ms`, **cutting/trimming human-verified**).
+  - Phases `4.11` / `4.11.1`: Local Starlette dashboard, HTTP `206` Range streaming, `30px` `#playhead` hitbox.
+  - Phases `5` / `5A` / `5B`: Asset registry, 12 Remotion templates, `libswscale` v2 compositor (**zoom quality human-verified**), publishing/composition wizard, live ACP planning.
+  - Phases `5B.1`–`5B.4`: `/api/build` mismatch guard, HTTP `405` repair, canonical counters, central `operation_registry.py`, moving-video B-roll/PiP, SSRF-safe URL import & base64 upload, optional-asset partial success, Pixabay adapter + Settings UI, Remotion template adapters, 6s incremental preview cache (`20.96s → 0.075s` hit / `11.96s` 1-chunk), duplicate suppression.
+- **Planned (Not Implemented):**
+  - Remaining Phase 5B.4 acceptance & `TD-01`–`TD-04` fixes.
+  - **Phase 6:** Intelligent audio engine (cleanup, BGM, SFX, ducking).
+  - **Phase 7:** Colour correction and grading.
+  - **Phase 8:** Animated English captions (post-timeline approval).
+  - **Phase 9:** Production multi-track dashboard polish.
+  - **Phase 10:** Source-resolution `Export Final Video` & approval-gated cloud archival (`~5 TB`).
 
-## Verified Capabilities
-- **Transcription (Phase 4.7):** Silero VAD segmentation, batched Gemini Web manual upload/review/selective retry, exact-ID merge (`11/11` approved, `$0`).
-- **Visual Intelligence (Phase 4.8 / 4.8.10 / 4.8.11):** PyAV streaming 4K metadata/VFR/scene/motion/quality, adaptive 480p keyframes meeting gap limits (`narrative <=5s`, `short_vlog <=3s`, `long_vlog <=6s`), balanced contact sheets, `1.099s` proxy clip extractor with caching & NVENC fallback.
-- **Agent Integration (Phase 4.8A / 4.8A.4):** Live `agy.exe 1.6.1 acp --stdio --sandbox`, Google OAuth (`Google AI Pro · Trial`), `session/new`, `session/load` resumption, image (`sheet_001.jpg`) + audio (`phase4_test.wav`) understanding, `agy usage --json` quota tracking, compact context bundle, explicit human approval ledger, dynamic model router, quota gate, and safe local executor.
-- **Local Dashboard (Phase 4.11 Final + Interaction Fix):** `scripts/launch_dashboard.py` serves `dashboard/server.py` (`Starlette 1.11.2`, loopback `http://127.0.0.1:8765`), 5-tab dark-theme SPA, native `FileResponse` HTTP `Range` (`10/10` in `0.068s`, `416` invalid), pixel-based zoom (`1.0x–8.0x` + Fit), cached-rect `rAF` drag scrubbing + `85ms` seek throttle, `cache_key`-stable anti-reload guard, distinct approval vs. derived execution states (`applied` / `awaiting exec` / `engine N/A`), dark scrollbars, edge-aligned ruler ticks, live ACP job service, Gemini handoff, cached `130 GB` storage tracker (`0.001s` cached), and dry-run cleanup (`0 raw/`).
+## Latest Historical Verification (Local Dev Machine, Phase 5B.4)
+- **Deterministic suites:** `66/66` passed (`test_phase5b4.py` `5/5` + `61/61` regressions).
+- **Real headless Chrome CDP:** `5/5` passed (`build 5B.4 · ffaeb2`).
+- **Clean-clone self-contained suites:** `test_mock_acp.py` (`8/8`), `test_timeline.py` (`4/4`), `test_phase5.py` (`5/5`) verified; other suites require excluded private fixtures (see [PROJECT_DEVELOPMENT_GUIDE.md](PROJECT_DEVELOPMENT_GUIDE.md)).
 
-## Active Blockers & Known Limitations
-- **Global Plugin Rule Leakage:** `structural-biology/rules/AGENTS.md` still appears in ACP context even with `--include-default-customizations=false` (mitigated via explicit context bundle + local execution gates; plugin untouched).
-- **Live Permission Callbacks:** In-workspace reads auto-allow (`perm_callbacks=0`); permission callbacks are mock-verified only.
-- **Source A/V Offsets (Root-Caused in Phase 4.10):** Legitimate MP4 audio stream start offsets (`0.073604167s` for `phase4_real_test.mp4`, `0.099604167s` for `phase4_test.mp4`). Handled by raw PTS decoding in `preview_renderer.py` v4.10.1 (`|V-A|=0.01ms`) without modifying Phase 4.7 transcripts.
-- **Dashboard Visual Browser Check:** **Headless Chrome verified** (`editor_1366x768.png`, `editor_1920x1080.png`, hydrated DOM confirmed `rev_0002_7217a0 (2/6)`, `committed`, `41.80s`, `00:00.000 / 00:41.800`, `16` proposals, `VFR`, `batch_001`). Live CDP click/scrub automation deferred (no Playwright/Selenium; DevTools remote debugging disabled).
-- **Dashboard Frontend:** Uses native ES6/HTML5/CSS3 (zero new npm installs) rather than a new React/Vite toolchain; REST API is React-ready for Phase 9 if desired.
-- **Transcript Limitation:** `source_transcript.txt` still displays `[NEEDS REVIEW]` on human-approved `seg_0011`; downstream must consume effective human-reviewed status from `validation_state.json`.
-- **ACP Audio Scope:** Verified on one 10.24s sample only; Gemini Web remains primary transcription provider.
-
-## Key Permanent Decisions
-- Gemini Web = primary transcription; ACP audio = supplementary creative/vocal analysis.
-- Dynamic model selection (`model_router.py`); deterministic tasks run locally without AI.
-- On quota exhaustion: stop AI calls, preserve state/pending proposals, continue approved local tasks (`quota_manager.py`).
-- Explicit human approval required per creative edit; unverified historical & synthetic-test approvals blocked from production (`approval_manager.py`).
-- **Storage & Post-Export Cleanup:** Local editing storage allocation stays **`130 GB`**; **`~5 TB`** cloud storage is available (provider unconfigured, configurable via `config/storage_settings.json`). Delete temporary editing files only after verified final export (Phase 10) and explicit inventory-bound human approval.
-- Full reports stored under `docs/reports/PHASE_<number>_REPORT.md`; end-of-phase chat uses compact `CHATGPT REVIEW SUMMARY`.
-
-## Latest Report
-- [PHASE_5B_4_REPORT.md](docs/reports/PHASE_5B_4_REPORT.md) (prev: [PHASE_5B_3_REPORT.md](docs/reports/PHASE_5B_3_REPORT.md))
+## Latest Phase Report
+- [PHASE_5B_4_REPORT.md](reports/PHASE_5B_4_REPORT.md)

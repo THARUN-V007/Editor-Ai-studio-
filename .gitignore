@@ -3,43 +3,57 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+venv/
 
-# Node / Remotion dependencies & build output
+# Environment & local secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+config/local_tools.json
+config/storage_settings.json
+
+# Node / Remotion dependencies & build artifacts
+node_modules/
 motion-engine/node_modules/
 motion-engine/.remotion/
 motion-engine/out/
+motion-engine/.agents/
+motion-engine/.claude/
 
 # Local model caches & downloaded binaries
 models/
 
-# Local secrets (NEVER commit)
-config/local_tools.json
-
 # Reproducible intermediate media, caches & temp artifacts
-cache/audio/
-cache/segments/
-cache/analysis/
-cache/preview_segments/
-cache/motion_renders/
-cache/asset_search/
-cache/dashboard_jobs.json
-cache/dashboard_activity.json
-cache/acp_sessions.json
-cache/acp_quota_state.json
+cache/
 temp/
-projects/*/timeline/previews/*.mp4
+logs/
+*.log
 *.tmp
 
-# Raw media & final exports (stored locally outside source control)
+# Personal / runtime project data & media
 raw/
+input/
 output/
+outputs/
+projects/
+assets/
+docs/reports/screenshots/
 gpu-test.mp4
 
-# Keep source code, docs, configs, approved timelines, reports, and fixtures
+# IDE-specific private settings
+.vscode/
+
+# Explicitly keep core source, docs, templates & lockfiles
 !ARCHITECTURE.md
+!README.md
+!LICENSE
+!requirements-lock.txt
+!pyrightconfig.json
+!.env.example
 !docs/
 !config/
 !scripts/
 !dashboard/
-
-cache/
+!motion-engine/package.json
+!motion-engine/package-lock.json
+!motion-engine/skills-lock.json
