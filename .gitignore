@@ -41,3 +41,5 @@ gpu-test.mp4
 !config/
 !scripts/
 !dashboard/
+
+cache/
