@@ -1,0 +1,110 @@
+{
+  "schema_version": "1.0.0",
+  "brand_identity": "THARUN'S TAKE",
+  "brand_palette": {
+    "midnight_navy": "#16213E",
+    "coral": "#FF6F59",
+    "cream": "#F7EFE2",
+    "sand": "#EFE6D6"
+  },
+  "profiles": {
+    "narrative": {
+      "profile_id": "ref_a_kabil_an",
+      "creator": "@kabil_an",
+      "reference_url": "https://youtube.com/shorts/XZFKFR8PjRk?si=BOg2u5BsuPaIbP1B",
+      "verification_status": "inaccessible_url_not_downloaded",
+      "basis": "user_supplied_description_and_url_only",
+      "patterns": [
+        {
+          "technique": "speaker_first_base",
+          "creative_purpose": "Preserve authentic talking-head connection as primary visual base",
+          "when_to_use": "Emotional delivery, key arguments, direct-to-camera hooks",
+          "when_to_avoid": "Long static blocks describing abstract/external events",
+          "related_template": "CinematicPunchHint",
+          "evidence_type": "user_described_not_frame_verified"
+        },
+        {
+          "technique": "contextual_broll_and_factual_inserts",
+          "creative_purpose": "Support real-world stories and abstract ideas visually",
+          "when_to_use": "Narration references places, feelings, events, or concepts",
+          "when_to_avoid": "Distracting arbitrary stock or during sincere eye-contact payoff",
+          "related_template": "ImagePanZoom",
+          "evidence_type": "user_described_not_frame_verified"
+        },
+        {
+          "technique": "selective_text_emphasis_and_cards",
+          "creative_purpose": "Highlight key thesis phrases without cluttering the frame",
+          "when_to_use": "Opening hook, central pivot, takeaway statement",
+          "when_to_avoid": "Every spoken sentence (reserve dialogue captions for Phase 8)",
+          "related_template": "AnimatedTextEmphasis",
+          "evidence_type": "user_described_not_frame_verified"
+        },
+        {
+          "technique": "subtle_punch_in_pivot",
+          "creative_purpose": "Signal narrative turn into direct advice",
+          "when_to_use": "Key emotional call-to-action or realization",
+          "when_to_avoid": "Continuous jittery zooming on every cut",
+          "related_template": "CinematicPunchHint",
+          "evidence_type": "user_described_not_frame_verified"
+        }
+      ],
+      "future_phase_notes": {
+        "phase_6_audio": "Emotional/motivational minimal BGM with ducking underneath speech",
+        "phase_7_color": "Balanced warm natural indoor lighting, clean skin tones",
+        "phase_8_captions": "Natural English 3-5 word animated groups, dynamic non-obstructing placement"
+      }
+    },
+    "short_vlog": {
+      "profile_id": "ref_b_kisteniks",
+      "creator": "Kisteniks",
+      "reference_url": null,
+      "verification_status": "user_described_no_reference_video",
+      "basis": "user_supplied_description",
+      "patterns": [
+        {
+          "technique": "situational_reaction_graphics",
+          "creative_purpose": "Amplify casual daily-life comedic beats",
+          "when_to_use": "Awkward, surprising, or ironic moments",
+          "when_to_avoid": "Serious or sincere moments",
+          "related_template": "MemeReactionReveal",
+          "evidence_type": "user_described_not_frame_verified"
+        },
+        {
+          "technique": "fast_comfortable_pacing",
+          "creative_purpose": "Maintain lightness without chaotic jump-cuts",
+          "when_to_use": "Transitions between daily scenes",
+          "when_to_avoid": "Cutting off punchlines or natural reactions",
+          "related_template": "ContextualTransitionWipe",
+          "evidence_type": "user_described_not_frame_verified"
+        }
+      ],
+      "future_phase_notes": {
+        "phase_6_audio": "Subtle upbeat BGM + timed comedy SFX",
+        "phase_7_color": "Clean natural daylight consistency",
+        "phase_8_captions": "Natural English animated captions (meme dialogue disabled)"
+      }
+    },
+    "long_vlog": {
+      "profile_id": "ref_c_vj_sidhu",
+      "creator": "VJ Sidhu Vlogs",
+      "reference_url": null,
+      "verification_status": "user_described_no_reference_video",
+      "basis": "user_supplied_description",
+      "patterns": [
+        {
+          "technique": "preserve_interactions_and_pauses",
+          "creative_purpose": "Let natural group chemistry and locations breathe",
+          "when_to_use": "Conversations, travel ambience, comedic/emotional beats",
+          "when_to_avoid": "Aggressive rapid cutting or wall-to-wall graphics",
+          "related_template": "LowerThird",
+          "evidence_type": "user_described_not_frame_verified"
+        }
+      ],
+      "future_phase_notes": {
+        "phase_6_audio": "Emotion-based BGM transitions + situational comedy SFX",
+        "phase_7_color": "Natural location matching",
+        "phase_8_captions": "Disabled by default (manual opt-in per project)"
+      }
+    }
+  }
+}

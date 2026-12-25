@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tharun AI Studio — Local Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>Tharun AI Studio</strong>
+      <span id="buildBadge" class="badge subtle mono" title="Running dashboard build">5B.4</span>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Workspaces">
+      <button class="nav-tab active" data-tab="editor">Editor</button>
+      <button class="nav-tab" data-tab="transcription">Transcription</button>
+      <button class="nav-tab" data-tab="assets">Assets</button>
+      <button class="nav-tab" data-tab="references">References</button>
+      <button class="nav-tab" data-tab="projects">Projects</button>
+      <button class="nav-tab" data-tab="settings">Settings &amp; Storage</button>
+    </nav>
+
+    <div class="top-controls">
+      <select id="projectSelect" title="Select active project" aria-label="Active project"></select>
+      <span id="revBadge" class="badge muted" title="Active timeline revision">rev: —</span>
+      <span id="stateBadge" class="badge subtle" title="Timeline state">—</span>
+      <span class="badge safe" title="Original raw media is strictly read-only">raw/ RO</span>
+    </div>
+  </header>
+
+  <div id="backendMismatchBanner" class="banner err hidden">
+    <span id="backendMismatchText">Backend build mismatch detected. Restart scripts/launch_dashboard.py.</span>
+  </div>
+
+  <div id="apiErrorBanner" class="banner err hidden">
+    <span id="apiErrorText"></span>
+    <button id="apiErrorDismissBtn" class="btn sm ghost">Dismiss</button>
+  </div>
+
+  <div id="liveJobBar" class="banner job-bar hidden">
+    <div class="row gap">
+      <span class="pulse-dot"></span>
+      <strong id="liveJobStage">running</strong>
+      <span id="liveJobText" class="mono"></span>
+    </div>
+    <button id="liveJobCancelBtn" class="btn sm ghost">Cancel</button>
+  </div>
+
+  <div id="previewMismatchBanner" class="banner warn hidden">
+    <span>Preview MP4 does not match the active timeline revision duration.</span>
+    <button id="bannerRenderBtn" class="btn sm">Re-render 480p Preview</button>
+  </div>
+
+  <!-- WORKSPACE A: EDITOR -->
+  <main id="tab-editor" class="view active editor-layout">
+    <section class="editor-main">
+      <div class="preview-card">
+        <div class="preview-head">
+          <div class="row gap" style="flex-wrap:wrap">
+            <button id="modeSourceBtn" class="btn sm ghost">Original Video</button>
+            <button id="modeV5bBtn" class="btn sm active">Current Edit</button>
+            <button id="modeDraftBtn" class="btn sm ghost" title="Internal timeline-only cut preview">Cut Preview</button>
+            <select id="histPrevSelect" title="Previous Versions" aria-label="Previous Versions" style="width:auto;max-width:190px">
+              <option value="">Previous Versions</option>
+            </select>
+            <span id="previewMetaTag" class="hint"></span>
+          </div>
+          <div class="row gap">
+            <select id="revSwitcher" title="Select timeline revision" aria-label="Timeline revision" style="width:auto;max-width:190px"></select>
+            <button id="restoreRevBtn" class="btn sm ghost" title="Restore selected revision non-destructively">Restore Previous Edit</button>
+            <button id="renderPreviewBtn" class="btn sm ghost">Update Preview</button>
+            <button id="exportFinalBtn" class="btn sm ghost" disabled title="Full source-resolution final export is scheduled for Phase 10 (never upscales 480p preview)">Export Final (Phase 10)</button>
+          </div>
+        </div>
+        <div class="video-wrap">
+          <video id="videoPlayer" preload="metadata" playsinline></video>
+          <div id="videoEmpty" class="empty">
+            <div class="stack" style="align-items:center;text-align:center;max-width:340px">
+              <strong id="videoEmptyTitle">Preview needs an update</strong>
+              <span id="videoEmptyMsg" class="hint">No preview matches this revision yet. Click Update Preview to render Cuts + Zooms + Assets together.</span>
+              <button id="videoEmptyRenderBtn" class="btn sm">Update Preview</button>
+            </div>
+          </div>
+        </div>
+        <div class="playback-bar">
+          <div class="row gap">
+            <button id="playPauseBtn" class="btn sm ghost" title="Play/Pause (Space)">Play</button>
+            <button id="stepBackBtn" class="btn sm ghost" title="Previous frame (←) · Shift+← for -1s">-1f</button>
+            <button id="stepFwdBtn" class="btn sm ghost" title="Next frame (→) · Shift+→ for +1s">+1f</button>
+            <span id="timeDisplay" class="mono">00:00.000 / 00:00.000</span>
+            <span id="fpsBadge" class="badge subtle mono" title="Active playback/preview frame rate">— fps</span>
+          </div>
+          <span id="syncInfo" class="hint mono"></span>
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="tl-head">
+          <div class="row gap">
+            <strong id="tlTitle">Edited Timeline</strong>
+            <span id="tlDurationBadge" class="badge muted mono">0.00s</span>
+            <span id="tlSourceDurationNote" class="hint"></span>
+          </div>
+          <div class="row gap">
+            <button id="tlZoomOutBtn" class="btn sm ghost" title="Zoom out">-</button>
+            <input id="tlZoom" type="range" min="1" max="8" step="0.25" value="1" class="zoom-slider" aria-label="Timeline zoom" />
+            <button id="tlZoomInBtn" class="btn sm ghost" title="Zoom in">+</button>
+            <span id="tlZoomVal" class="hint mono">1.0x</span>
+            <button id="tlFitBtn" class="btn sm ghost" title="Fit entire timeline to view">Fit</button>
+            <button id="undoBtn" class="btn sm ghost" title="Undo (Ctrl+Z)">Undo</button>
+            <button id="redoBtn" class="btn sm ghost" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          </div>
+        </div>
+
+        <div id="timelineScroll" class="tl-scroll">
+          <div id="timelineInner" class="tl-inner">
+            <div id="timelineRuler" class="tl-ruler"></div>
+            <div id="timelineTrack" class="tl-track">
+              <div id="timelineSegments" class="tl-segments"></div>
+              <div id="timelineProtected" class="tl-protected"></div>
+              <div id="timelineMarkers" class="tl-markers"></div>
+              <div id="timelineSelection" class="tl-selection hidden"></div>
+              <div id="playhead" class="playhead"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tl-footer">
+          <div class="tl-legend hint">
+            <span class="leg media"></span> Retained &nbsp;
+            <span class="leg gap"></span> Gap &nbsp;
+            <span class="leg muted-seg"></span> Muted &nbsp;
+            <span class="leg prot"></span> Protected
+          </div>
+          <div class="manual-bar">
+            <label class="hint">In</label>
+            <input id="manStart" type="number" step="0.001" min="0" placeholder="0.000" aria-label="Start seconds" />
+            <button id="setInBtn" class="btn sm ghost" title="Set In to playhead">Mark</button>
+            <label class="hint">Out</label>
+            <input id="manEnd" type="number" step="0.001" min="0" placeholder="0.000" aria-label="End seconds" />
+            <button id="setOutBtn" class="btn sm ghost" title="Set Out to playhead">Mark</button>
+            <button id="manCutRippleBtn" class="btn sm danger">Remove &amp; Close Gap</button>
+            <button id="manCutGapBtn" class="btn sm ghost">Remove &amp; Leave Gap</button>
+            <button id="manMuteBtn" class="btn sm ghost">Mute</button>
+            <button id="manProtectBtn" class="btn sm ghost">Protect</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="editor-side">
+      <div class="side-tabs">
+        <button class="side-tab active" data-side="proposals">Proposals <span id="propCount" class="badge muted">0</span></button>
+        <button class="side-tab" data-side="inspector">Inspector</button>
+        <button class="side-tab" data-side="ai">AI Director</button>
+        <button class="side-tab" data-side="jobs">Jobs <span id="jobBadge" class="badge muted">0</span></button>
+      </div>
+
+      <div id="side-proposals" class="side-pane active">
+        <div id="execSummaryBar" class="exec-summary">
+          <span class="chip warn">Review: <b id="sumPending">0</b></span>
+          <span class="chip wait">Ready: <b id="sumApproved">0</b></span>
+          <span class="chip ok">Applied: <b id="sumApplied">0</b></span>
+          <span class="chip na">Assets: <b id="sumAssets">0</b></span>
+          <span class="chip subtle">Later: <b id="sumLater">0</b></span>
+          <span class="chip muted">Duplicates: <b id="sumDup">0</b></span>
+          <span class="chip muted">Done/Guide: <b id="sumOther">0</b></span>
+          <span class="chip info">Jobs: <b id="sumJobs">0</b></span>
+        </div>
+        <div class="exec-actions-grid">
+          <button id="generateAiPlanBtn" class="btn sm ghost" title="Get new AI editing suggestions using your publishing settings">Get Editing Suggestions</button>
+          <button id="applyApprovedBtn" class="btn sm ok" title="Apply all ready approved editing changes">Apply Approved Changes</button>
+          <button id="executeVisualPlanBtn" class="btn sm ghost" title="Render unified Current Edit preview">Update Preview</button>
+          <button id="applyAndRenderBtn" class="btn sm" title="Apply approved changes, then update the Current Edit preview">Apply Changes &amp; Update Preview</button>
+        </div>
+        <div id="execReceiptBox" class="receipt-box hidden"></div>
+        <div class="row between pane-toolbar">
+          <select id="propFilter" aria-label="Filter recommendations">
+            <option value="all">Active suggestions (duplicates hidden)</option>
+            <option value="all_with_dups">All including duplicates</option>
+            <option value="pending_approval">Needs Your Review</option>
+            <option value="approved_awaiting_execution">Ready to Apply</option>
+            <option value="applied">Applied / In Preview</option>
+            <option value="waiting_asset">Waiting for Footage / Image</option>
+            <option value="planned_later">Planned for Later Update</option>
+            <option value="already_suggested">Already Suggested (Duplicates)</option>
+            <option value="already_satisfied">Already Satisfied</option>
+            <option value="advisory">Helpful Guidance</option>
+          </select>
+          <div class="row gap">
+            <button id="approveAllPendingBtn" class="btn sm ok" title="Approve all pending proposals">Approve Pending</button>
+            <button id="rejectAllPendingBtn" class="btn sm danger" title="Reject all pending proposals">Reject Pending</button>
+          </div>
+        </div>
+        <div id="proposalList" class="list scroll"></div>
+      </div>
+
+      <div id="side-inspector" class="side-pane">
+        <div class="stack">
+          <label class="hint">Publishing Summary</label>
+          <div id="inspectorPubSummary" class="hint mono">Not configured — open Projects tab.</div>
+          <label class="hint">Visual Operation</label>
+          <select id="inspOpSelect" aria-label="Select visual operation"></select>
+          <div class="row gap">
+            <div style="flex:1"><label class="hint">Zoom</label><input id="inspZoom" type="number" step="0.01" min="1" max="2.5" value="1.08" /></div>
+            <div style="flex:1"><label class="hint">Anchor X</label><input id="inspAnchorX" type="number" step="0.01" min="0" max="1" value="0.50" /></div>
+            <div style="flex:1"><label class="hint">Anchor Y</label><input id="inspAnchorY" type="number" step="0.01" min="0" max="1" value="0.38" /></div>
+          </div>
+          <div class="row gap">
+            <div style="flex:1"><label class="hint">Start (s)</label><input id="inspStart" type="number" step="0.1" min="0" /></div>
+            <div style="flex:1"><label class="hint">End (s)</label><input id="inspEnd" type="number" step="0.1" min="0" /></div>
+            <div style="flex:1"><label class="hint">Enabled</label><select id="inspEnabled"><option value="true">Yes</option><option value="false">No</option></select></div>
+          </div>
+          <div class="row gap">
+            <button id="inspSaveBtn" class="btn sm" style="flex:1">Save Changes</button>
+            <button id="inspFaceSafeBtn" class="btn sm ghost">Check Face Visibility</button>
+          </div>
+          <div id="inspStatus" class="hint"></div>
+        </div>
+      </div>
+
+      <div id="side-ai" class="side-pane">
+        <div class="ai-box">
+          <div class="hint" id="aiContextNote">Context: no selection</div>
+          <textarea id="promptInput" placeholder="Ask Antigravity (e.g. 'Analyze the opening five seconds and recommend one useful non-destructive editing change.') or run local commands ('status', 'duration', 'undo', 'redo')."></textarea>
+          <div class="row between">
+            <span id="aiRouteHint" class="hint">Deterministic commands use 0 AI tokens.</span>
+            <div class="row gap">
+              <button id="cancelActiveJobBtn" class="btn sm ghost hidden">Cancel</button>
+              <button id="sendPromptBtn" class="btn sm">Send Prompt</button>
+            </div>
+          </div>
+        </div>
+        <div id="promptReply" class="prompt-status hidden"></div>
+        <h4 class="subhead">Request History</h4>
+        <div id="promptHistoryList" class="list scroll"></div>
+      </div>
+
+      <div id="side-jobs" class="side-pane">
+        <div class="row between pane-toolbar">
+          <span class="hint">Background queue (max 1 heavy task)</span>
+          <button id="refreshJobsBtn" class="btn sm ghost">Refresh</button>
+        </div>
+        <div id="jobList" class="list scroll"></div>
+        <h4 class="subhead">Recent Activity</h4>
+        <div id="activityList" class="list scroll" style="max-height:190px"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- WORKSPACE B: TRANSCRIPTION -->
+  <main id="tab-transcription" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>Gemini Web Transcription Handoff</h2>
+        <p class="hint">Manual audio upload &amp; structured JSON import. Zero separate API spend. Prompts are never executed as code.</p>
+      </div>
+      <a class="btn ghost" href="https://gemini.google.com/" target="_blank" rel="noopener">Open Gemini Web</a>
+    </div>
+    <div id="geminiWorkspace" class="stack gap-lg"></div>
+  </main>
+
+  <!-- WORKSPACE C: ASSETS -->
+  <main id="tab-assets" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>Supporting Asset Registry &amp; Requirements</h2>
+        <p class="hint">Centralized reusable library with SHA-256 deduplication, license status &amp; local import. Factual imagery strictly separated from illustrative stock.</p>
+      </div>
+    </div>
+    <section class="card" style="margin-bottom:12px">
+      <h3>Search Online &amp; Add Supporting Assets</h3>
+      <div class="row gap" style="flex-wrap:wrap;margin-bottom:8px">
+        <input id="assetSearchQuery" placeholder="Search stock video, photo or topic (e.g. thoughtful person window)" style="flex:2;min-width:220px" />
+        <select id="assetSearchClass" style="width:130px">
+          <option value="illustrative">Illustrative</option>
+          <option value="factual">Factual / News</option>
+        </select>
+        <button id="assetSearchBtn" class="btn sm">Search Online</button>
+      </div>
+      <div id="assetSearchResults" class="stack" style="margin-bottom:10px"></div>
+
+      <div class="row gap" style="flex-wrap:wrap;margin-bottom:8px">
+        <input id="assetUrlInput" placeholder="Paste image, video or meme source URL" style="flex:2;min-width:240px" />
+        <select id="assetUrlType" style="width:150px">
+          <option value="stock_video">Stock Video</option>
+          <option value="stock_photo">Stock Photo</option>
+          <option value="meme_clip">Meme Clip</option>
+          <option value="reaction_image">Reaction Image</option>
+          <option value="factual_asset">Factual Asset</option>
+        </select>
+        <button id="assetUrlImportBtn" class="btn sm ok">Import URL</button>
+      </div>
+
+      <div class="row gap" style="flex-wrap:wrap;margin-bottom:6px">
+        <input id="assetFileInput" type="file" accept="image/*,video/*,audio/*" style="flex:2;min-width:220px" />
+        <button id="assetUploadBtn" class="btn sm ghost">Upload File</button>
+      </div>
+      <div id="assetActionStatus" class="hint" style="margin-top:6px"></div>
+      <div id="providerStatusHint" class="hint" style="margin-top:4px"></div>
+    </section>
+    <h4 class="subhead" style="margin-bottom:8px">Missing Asset Requests for This Edit</h4>
+    <div id="missingAssetRequests" class="card-grid" style="margin-bottom:14px"></div>
+    <h4 class="subhead" style="margin-bottom:8px">Registered Reusable Assets</h4>
+    <div id="registryAssetGrid" class="card-grid" style="margin-bottom:14px"></div>
+    <h4 class="subhead" style="margin-bottom:8px">Project Asset Requirements</h4>
+    <div id="assetWorkspace" class="card-grid"></div>
+  </main>
+
+  <!-- WORKSPACE D2: REFERENCES -->
+  <main id="tab-references" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>Creator Reference Intelligence</h2>
+        <p class="hint">No creator reference is frame-verified yet. URLs that cannot be downloaded require a local clip or Gemini Web analysis JSON.</p>
+      </div>
+    </div>
+    <div id="referenceProfilesList" class="card-grid" style="margin-bottom:14px"></div>
+    <section class="card">
+      <h3>Import Reference Analysis (Gemini Web Handoff)</h3>
+      <div class="stack">
+        <div class="row gap" style="flex-wrap:wrap">
+          <input id="refNameInput" placeholder="Reference Creator Name" style="flex:1;min-width:180px" />
+          <input id="refUrlInput" placeholder="Optional reference URL" style="flex:2;min-width:240px" />
+          <select id="refGenreInput" style="width:150px">
+            <option value="narrative">narrative</option>
+            <option value="short_vlog">short_vlog</option>
+            <option value="long_vlog">long_vlog</option>
+          </select>
+          <button id="refGenPromptBtn" class="btn sm ghost">Generate Prompt</button>
+        </div>
+        <pre id="refPromptBox" class="batch-prompt hidden"></pre>
+        <textarea id="refJsonInput" class="batch-response" placeholder="Paste validated Gemini Web reference-analysis JSON here..."></textarea>
+        <button id="refImportBtn" class="btn sm" style="align-self:flex-start">Validate &amp; Save Reference Profile</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- WORKSPACE D: PROJECTS -->
+  <main id="tab-projects" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>Projects, Publishing Setup &amp; Composition</h2>
+        <p class="hint">Publishing destination, aspect ratio, and composition mode are strictly INDEPENDENT settings. Original media under <code>raw/</code> is read-only.</p>
+      </div>
+      <span id="pubConfigHashBadge" class="badge muted mono">config: —</span>
+    </div>
+
+    <section class="card" style="margin-bottom:12px">
+      <h3>Project Setup Wizard — Active Project (<span id="pubActiveProjName">—</span>)</h3>
+      <div class="two-col">
+        <div class="stack">
+          <label class="hint">1. Publishing Destination</label>
+          <select id="pubDest">
+            <option value="youtube_shorts">YouTube Shorts</option>
+            <option value="instagram_reels">Instagram Reels</option>
+            <option value="youtube_landscape">YouTube Landscape</option>
+            <option value="square_social">Square Social</option>
+            <option value="multiple_platforms">Multiple Platforms</option>
+            <option value="custom">Custom</option>
+          </select>
+          <label class="hint">2. Output Aspect Ratio (independent)</label>
+          <select id="pubAspect">
+            <option value="9:16">9:16 Portrait</option>
+            <option value="16:9">16:9 Landscape</option>
+            <option value="1:1">1:1 Square</option>
+            <option value="preserve_original">Preserve Original Aspect Ratio</option>
+            <option value="custom">Custom</option>
+          </select>
+          <label class="hint">3. Output Frame Rate</label>
+          <select id="pubFps">
+            <option value="auto">Auto (source compatible)</option>
+            <option value="30">30 fps</option>
+            <option value="60">60 fps</option>
+          </select>
+        </div>
+        <div class="stack">
+          <label class="hint">4. Composition Mode (independent from aspect ratio!)</label>
+          <select id="pubCompMode">
+            <option value="preserve_original">Preserve original framing</option>
+            <option value="centered_landscape">Centered landscape</option>
+            <option value="face_focused_portrait">Face-focused portrait</option>
+            <option value="split_layout">Story-driven split layout</option>
+            <option value="ai_adaptive">AI-adaptive composition</option>
+            <option value="custom">Custom composition</option>
+          </select>
+          <div class="row gap">
+            <div style="flex:1"><label class="hint">Anchor X</label><input id="pubAnchorX" type="number" step="0.01" min="0" max="1" value="0.50" /></div>
+            <div style="flex:1"><label class="hint">Anchor Y</label><input id="pubAnchorY" type="number" step="0.01" min="0" max="1" value="0.38" /></div>
+          </div>
+          <div class="row gap">
+            <div style="flex:1"><label class="hint">Genre</label><select id="pubGenre"><option value="narrative">narrative</option><option value="short_vlog">short_vlog</option><option value="long_vlog">long_vlog</option><option value="custom">custom</option></select></div>
+            <div style="flex:1"><label class="hint">Intensity</label><select id="pubIntensity"><option value="adaptive">adaptive</option><option value="minimal">minimal</option><option value="balanced">balanced</option><option value="dynamic">dynamic</option></select></div>
+          </div>
+        </div>
+      </div>
+      <div class="stack" style="margin-top:8px">
+        <label class="hint">Optional Project-Specific Creative Instructions</label>
+        <input id="pubCustomNotes" placeholder="e.g. Speaker-first, no navy bars, avoid overlays over eyes..." />
+        <div id="pubCompatWarnings" class="hint" style="color:#ffd96a"></div>
+        <div class="row gap">
+          <button id="savePubConfigBtn" class="btn sm">Save Publishing &amp; Composition Config</button>
+          <button id="wizardGenPlanBtn" class="btn sm ghost">Save &amp; Generate AI Edit Plan</button>
+        </div>
+      </div>
+    </section>
+    <div class="two-col">
+      <section class="card">
+        <h3>Create New Project</h3>
+        <div class="stack">
+          <label class="hint">Project ID (letters, numbers, _, -)</label>
+          <input id="newProjectId" placeholder="e.g. demo_vlog_01" />
+          <label class="hint">Genre</label>
+          <select id="newProjectGenre">
+            <option value="narrative">narrative (@kabil_an style)</option>
+            <option value="short_vlog">short_vlog (Kisteniks style)</option>
+            <option value="long_vlog">long_vlog (VJ Sidhu style)</option>
+          </select>
+          <button id="createProjectBtn" class="btn">Create Project</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>Import Media (Reference-Based)</h3>
+        <div class="stack">
+          <label class="hint">Workspace-relative media path (active project)</label>
+          <input id="importMediaPath" placeholder="e.g. raw/phase4_real_test.mp4" />
+          <button id="importMediaBtn" class="btn ghost">Import Reference</button>
+          <p class="hint">Probes duration, resolution, VFR indicator, and A/V offset without modifying or copying source footage.</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:12px">
+      <h3>Active Project Sources</h3>
+      <div id="sourceList" class="stack"></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h3>All Projects</h3>
+      <div id="allProjectsList" class="stack"></div>
+    </section>
+  </main>
+
+  <!-- WORKSPACE E: SETTINGS & STORAGE -->
+  <main id="tab-settings" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>Settings, Quota &amp; Storage Management</h2>
+        <p class="hint">Local editing allocation: 130 GB. Cloud archive: ~5 TB available (provider-independent, unconfigured).</p>
+      </div>
+      <div class="row gap">
+        <button id="refreshQuotaBtn" class="btn ghost">Refresh Quota</button>
+        <button id="refreshStorageBtn" class="btn ghost">Refresh Storage</button>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <section class="card">
+        <h3>Local Storage Usage</h3>
+        <div id="storageSummary" class="stack"><p class="hint">Open this tab to load storage metrics.</p></div>
+      </section>
+      <section class="card">
+        <h3>Antigravity ACP Quota</h3>
+        <div id="quotaSummary" class="stack"><p class="hint">Click "Refresh Quota" to query <code>agy usage --json</code>.</p></div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:12px">
+      <h3>Stock &amp; Factual Media Providers</h3>
+      <p class="hint" style="margin-bottom:8px">API keys are stored strictly server-side in ignored <code>config/local_tools.json</code> and never exposed to the browser.</p>
+      <div id="providersList" class="stack"><p class="hint">Open this tab to check provider status.</p></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h3>Running Build &amp; Environment</h3>
+      <div id="buildInfoSummary" class="stack"><p class="hint">Loading build info...</p></div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <h3>Cloud Archive Destination</h3>
+      <div class="row gap">
+        <input id="archiveDestInput" placeholder="Optional archive path (provider TBD, ~5 TB cloud available)" />
+        <button id="saveStorageBtn" class="btn">Save Settings</button>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:12px">
+      <div class="row between">
+        <h3>Post-Export Cleanup Dry-Run Planner</h3>
+        <button id="cleanupDryRunBtn" class="btn ghost">Run Dry-Run Scan</button>
+      </div>
+      <p class="hint">Dry-run only — zero files are deleted. Actual deletion requires verified final export (Phase 10) and explicit inventory-bound human approval.</p>
+      <pre id="cleanupOutput" class="codebox hidden"></pre>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

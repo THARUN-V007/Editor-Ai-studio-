@@ -1,0 +1,24 @@
+{
+  "include": [
+    "dashboard",
+    "scripts",
+    "tests"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    ".venv",
+    "models",
+    "motion-engine/node_modules",
+    "cache",
+    "temp",
+    "raw",
+    "output"
+  ],
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.14",
+  "pythonPlatform": "Windows",
+  "extraPaths": [
+    "scripts"
+  ]
+}

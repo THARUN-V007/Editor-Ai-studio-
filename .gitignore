@@ -1,0 +1,43 @@
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Node / Remotion dependencies & build output
+motion-engine/node_modules/
+motion-engine/.remotion/
+motion-engine/out/
+
+# Local model caches & downloaded binaries
+models/
+
+# Local secrets (NEVER commit)
+config/local_tools.json
+
+# Reproducible intermediate media, caches & temp artifacts
+cache/audio/
+cache/segments/
+cache/analysis/
+cache/preview_segments/
+cache/motion_renders/
+cache/asset_search/
+cache/dashboard_jobs.json
+cache/dashboard_activity.json
+cache/acp_sessions.json
+cache/acp_quota_state.json
+temp/
+projects/*/timeline/previews/*.mp4
+*.tmp
+
+# Raw media & final exports (stored locally outside source control)
+raw/
+output/
+gpu-test.mp4
+
+# Keep source code, docs, configs, approved timelines, reports, and fixtures
+!ARCHITECTURE.md
+!docs/
+!config/
+!scripts/
+!dashboard/
