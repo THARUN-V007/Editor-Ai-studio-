@@ -70,7 +70,7 @@
 ### B. Real Headless Chrome CDP Acceptance Test — `9/9 PASSED`
 1. Build badge `5B.2 · 3158a9` & `#backendMismatchBanner` hidden.
 2. `phase4_real_test`: counters reconciled (`23/23`), `Historical Previews (6)`, button label **`Apply & Preview`**.
-3. Screenshot saved: [editor_5b2_1366x768.png](docs/reports/screenshots/editor_5b2_1366x768.png).
+3. Screenshot saved: \docs/reports/screenshots/editor_5b2_1366x768.png\ *(Historical local artifact — intentionally excluded from the public repository)*.
 4. Fixture `_tmp_cdp_5b2`: clicked `Approve` on `prop_cut_cdp` → `Approved: 1`, `Apply Edit` shown.
 5. Clicked `Apply Edit` → **no HTTP 405**; receipt `app_9e743ce3 · rev_0001_78805f → rev_0002_21154f (12.00s → 10.00s)`.
 6. Approved `prop_prot_cdp` (`preserve_pause`) & clicked **`Apply & Preview`** → receipt `app_9d193745 · rev_0002_21154f → rev_0003_a2e3d6 (10.00s → 10.00s)` (protected pause NOT cut!), real `480x854` `face_focused_portrait` preview job `job_e1b30e97` completed.

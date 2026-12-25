@@ -9,51 +9,51 @@ venv/
 .env
 .env.*
 !.env.example
-config/local_tools.json
-config/storage_settings.json
+/config/local_tools.json
+/config/storage_settings.json
 
 # Node / Remotion dependencies & build artifacts
 node_modules/
-motion-engine/node_modules/
-motion-engine/.remotion/
-motion-engine/out/
-motion-engine/.agents/
-motion-engine/.claude/
+/motion-engine/node_modules/
+/motion-engine/.remotion/
+/motion-engine/out/
+/motion-engine/.agents/
+/motion-engine/.claude/
 
 # Local model caches & downloaded binaries
-models/
+/models/
 
 # Reproducible intermediate media, caches & temp artifacts
-cache/
-temp/
-logs/
+/cache/
+/temp/
+/logs/
 *.log
 *.tmp
 
-# Personal / runtime project data & media
-raw/
-input/
-output/
-outputs/
-projects/
-assets/
-docs/reports/screenshots/
-gpu-test.mp4
+# Personal / runtime project data & media (project-root anchored so scripts/assets/ stays tracked)
+/raw/
+/input/
+/output/
+/outputs/
+/projects/
+/assets/
+/docs/reports/screenshots/
+/gpu-test.mp4
 
 # IDE-specific private settings
-.vscode/
+/.vscode/
 
 # Explicitly keep core source, docs, templates & lockfiles
-!ARCHITECTURE.md
-!README.md
-!LICENSE
-!requirements-lock.txt
-!pyrightconfig.json
-!.env.example
-!docs/
-!config/
-!scripts/
-!dashboard/
-!motion-engine/package.json
-!motion-engine/package-lock.json
-!motion-engine/skills-lock.json
+!/ARCHITECTURE.md
+!/README.md
+!/LICENSE
+!/requirements-lock.txt
+!/pyrightconfig.json
+!/.env.example
+!/docs/
+!/config/
+!/scripts/
+!/dashboard/
+!/motion-engine/package.json
+!/motion-engine/package-lock.json
+!/motion-engine/skills-lock.json

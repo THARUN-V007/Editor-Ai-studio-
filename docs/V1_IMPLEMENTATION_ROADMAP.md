@@ -115,3 +115,21 @@
   - Never delete `raw/`, essential project metadata, source code, or verified final outputs.
   - Require verified final export + checksummed archive + explicit inventory-bound human approval before removing any temporary artifact.
 - **End-to-End Representative Matrix:** Narrative talking-head, short vlog, long multi-clip vlog, landscape→portrait, native portrait, `1080p60`, `4K30`, VFR, missing media, interrupted render, insufficient storage, quota exhaustion, optional stock failure, stale approval, and project restore after restart.
+
+---
+
+## Consolidated Testing, Failure-Recovery & Acceptance Matrix
+
+> **Note:** All tests and numeric thresholds below are **proposed future acceptance criteria**, not claimed as implemented or executed.
+
+| Phase | Required Deterministic & Integration Tests | Failure / Recovery & Human Acceptance |
+| :--- | :--- | :--- |
+| **5B.4 Validation** | Incremental cache invalidation (`source_sha256`), media-gap preservation (`TD-01`), multi-source rendering (`TD-03`), actual Remotion PNG overlay execution, asset availability/failure handling, active revision vs. preview consistency. | Optional missing assets never block valid preview; smooth continuous mouse playhead dragging verified by human reviewer. |
+| **6 — Audio** | Silent/missing audio, multi-speaker & overlapping dialogue, music shorter than timeline, mixed sample rates (`44.1/48 kHz`), voice level shifts, deliberate pause preservation, ducking attack/release, BGM continuity across cuts, clipping/gain ceiling (`<= -1.0 dBTP`), missing SFX, mix revision restore. | Graceful fallback when SFX/BGM missing; zero robotic cleanup artifacts; audible intelligibility accepted by human review. |
+| **7 — Colour** | Mixed lighting, natural skin tones, bright laptop/background screens, underexposed footage, already-clipped highlights, multi-clip consistency, HDR/SDR awareness, grade change invalidating affected previews, manual grade restore. | Never crushes shadows/highlights beyond source limits; natural look verified in original-vs-graded comparison. |
+| **8 — Captions** | Tamil/Tanglish → natural English, uncertain transcription review, phrase-level timing, animated 3–5 word groups, single-word emphasis, platform safe areas (no face obstruction), full-screen cutaway captioning, long-vlog/meme defaults (off), timeline change invalidation, missing fonts/render failure, manual text/timing edits. | Missing font fails visibly without corrupting export; phrase rhythm and readability accepted by human review. |
+| **9 — Dashboard** | Continuous left-click `#playhead` dragging, frame-by-frame stepping, zoom & horizontal scrolling, multi-track controls, rapid seeking, undo/redo/revision restore, approval vs. apply vs. render states, job completion/errors, stale frontend/backend mismatch, reload persistence, multi-project isolation. | Proposed targets *(unverified)*: `<16ms` rAF playhead, `<=85ms` p95 seek on GOP-15 preview, zero reload on polling; human usability sign-off required. |
+| **10 — Final Export** | Source-resolution rendering (never upscaling 480p), mixed `30/60fps`, VFR, multi-clip, landscape/portrait, approved effects/audio/grade/captions included, interrupted render, unavailable GPU encoding + CPU fallback, insufficient storage, stale approvals, optional vs. essential assets, output decodability/sync, cloud archive interruption + checksum verify, cleanup approval & protected files. | Zero raw/project metadata deletion without explicit inventory-bound approval; checksummed archive verified before local cleanup. |
+
+**Multi-Output Production Target (Flexible):** Where footage supports it, V1 aims to handle **~4–5 short-form edits + 1 long-form edit** per cycle (typical raw footage `5–15 min`, plus longer vlogs), reusing validated transcripts/visual analysis and permitted asset caches while keeping independent timelines, approvals, and verified final exports within `130 GB` local / `~5 TB` cloud / `₹0` mandatory paid API constraints.
+

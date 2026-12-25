@@ -11,11 +11,11 @@
 ## 1. Root Cause & Context Isolation (Step 2)
 - **Root Cause:** `structural-biology/rules/AGENTS.md` originates from the user-level global Antigravity plugin configuration (`<USER_HOME>\.gemini\config\plugins\structural-biology\rules\AGENTS.md`). It remained reported as present (`structural_biology_rule_present: true`) even when launching `agy acp --stdio --sandbox --include-default-customizations=false`.
 - **Risk / Status:** Global instruction contamination is **not fully eliminated** at the plugin level (unrelated plugins were **not** modified or deleted without permission).
-- **Mitigation Implemented & Verified Live:** [context_bundle.py](scripts/agent_integration/context_bundle.py) emits a compact, versioned bundle (`1,607` chars, `bundle_version=1.0.0`, deterministic SHA-256 `context_hash`) explicitly instructing the agent to ignore unrelated global rules. On live Turn 1 and Turn 2, the agent obeyed the distinctive marker (`THARUNS_TAKE_BUNDLE_OK`) and followed Tharun-AI-Studio rules exclusively.
+- **Mitigation Implemented & Verified Live:** [context_bundle.py](../../scripts/agent_integration/context_bundle.py) emits a compact, versioned bundle (`1,607` chars, `bundle_version=1.0.0`, deterministic SHA-256 `context_hash`) explicitly instructing the agent to ignore unrelated global rules. On live Turn 1 and Turn 2, the agent obeyed the distinctive marker (`THARUNS_TAKE_BUNDLE_OK`) and followed Tharun-AI-Studio rules exclusively.
 
 ## 2. Live Bug Fix Discovered During Hardening
 - `agy acp` sends `session/update` notifications where `content` can be a `list` (not only a `dict`). This triggered `AttributeError: 'list' object has no attribute 'get'` in the initial probe callback, killing the stdout reader thread.
-- **Fixed:** [acp_client.py](scripts/agent_integration/acp_client.py) now wraps `on_update(...)` in `try/except`, logging handler errors to stderr without stopping the reader thread. [demo.py](scripts/agent_integration/demo.py) guards `isinstance(content, dict)`.
+- **Fixed:** [acp_client.py](../../scripts/agent_integration/acp_client.py) now wraps `on_update(...)` in `try/except`, logging handler errors to stderr without stopping the reader thread. [demo.py](../../scripts/agent_integration/demo.py) guards `isinstance(content, dict)`.
 
 ## 3. Actual Human Approval & Execution Gate Results (Step 3)
 - Ledger: `temp/phase48a4_human_approval_ledger.json` | Audit: `temp/phase48a4_audit.jsonl`
@@ -44,11 +44,11 @@
 | **Vocal / Creative Notes** | None. | Detected emphasis points, brisk cadence, `~1.5s` rhetorical pause (`00:06–00:07.5`), breath/sigh, and **percussive thud/knock at `~00:07`**; recommended preserving the pause and reviewing audio cleanup/contextual B-roll rather than removing speech. |
 
 ## 6. Hardening Modules Implemented & Tested
-- [context_bundle.py](scripts/agent_integration/context_bundle.py) — Compact versioned project rule bundle + `context_hash` session compatibility check.
-- [approval_manager.py](scripts/agent_integration/approval_manager.py) — Persistent ledger (`approved`, `rejected`, `modify_requested`, `deferred`, `revoked`), `decision_origin`, content-hash invalidation, duplicate & cross-project blocking.
-- [model_router.py](scripts/agent_integration/model_router.py) — Routes deterministic tasks locally; routes AI tasks by complexity/quota across `gemini-helium-{low,medium,high}` and `gemini-4-hydrogen-{low,medium,high}` with bounded escalation.
-- [quota_manager.py](scripts/agent_integration/quota_manager.py) — Parses `agy usage --json` into `NORMAL` / `LOW` / `CRITICAL` / `EXHAUSTED` / `UNKNOWN`, gates AI calls on exhaustion while allowing approved local tasks, idempotency keys.
-- [safe_executor.py](scripts/agent_integration/safe_executor.py) — Allowlisted read-only/synthetic ops, canonical path containment, traversal & `raw/` write blocks, atomic writes, approval gate, audit log.
+- [context_bundle.py](../../scripts/agent_integration/context_bundle.py) — Compact versioned project rule bundle + `context_hash` session compatibility check.
+- [approval_manager.py](../../scripts/agent_integration/approval_manager.py) — Persistent ledger (`approved`, `rejected`, `modify_requested`, `deferred`, `revoked`), `decision_origin`, content-hash invalidation, duplicate & cross-project blocking.
+- [model_router.py](../../scripts/agent_integration/model_router.py) — Routes deterministic tasks locally; routes AI tasks by complexity/quota across `gemini-helium-{low,medium,high}` and `gemini-4-hydrogen-{low,medium,high}` with bounded escalation.
+- [quota_manager.py](../../scripts/agent_integration/quota_manager.py) — Parses `agy usage --json` into `NORMAL` / `LOW` / `CRITICAL` / `EXHAUSTED` / `UNKNOWN`, gates AI calls on exhaustion while allowing approved local tasks, idempotency keys.
+- [safe_executor.py](../../scripts/agent_integration/safe_executor.py) — Allowlisted read-only/synthetic ops, canonical path containment, traversal & `raw/` write blocks, atomic writes, approval gate, audit log.
 
 ## 7. Test Results Summary
 - **Live ACP probe (`task-367`):** Context isolation marker `PASS`, direct WAV audio understanding `PASS` (`15.34s`), read-only probe `PASS` (`perm_callbacks=0`). Total wall time: `38.09s`.

@@ -8,7 +8,7 @@
 ---
 
 ## 1. Task A — Finalized Streamlined Architecture & Roadmap
-- Updated [ARCHITECTURE.md](ARCHITECTURE.md) with the 10-component final stack (Antigravity/ACP, Gemini Web, ACP audio supplementary, Python, FFmpeg/PyAV, OpenCV, Remotion, React, local storage `130 GB`, CapCut rare manual fallback).
+- Updated [ARCHITECTURE.md](../../ARCHITECTURE.md) with the 10-component final stack (Antigravity/ACP, Gemini Web, ACP audio supplementary, Python, FFmpeg/PyAV, OpenCV, Remotion, React, local storage `130 GB`, CapCut rare manual fallback).
 - Removed mandatory HyperFrames, standalone Reanimate phase, Haskell Reanimate, extra local Whisper/Indic models, Blender/AE, unnecessary MCPs, local generative video, continuous scraping, cloud rendering, and direct CapCut integration (kept as deferred/optional).
 - Added permanent **Reusable Motion Graphics Library** pipeline, **~7-day Lightweight Trend Intelligence**, and **Production Requirements** (export verification, real creative benchmarks, asset library, selective rerendering, crash recovery, storage management, telemetry).
 - Updated active roadmap: **Phase 4.10** → **Phase 4.11 (Minimal Functional React Dashboard)** → **Phase 5** → **6** → **7** → **8** → **9** → **10**.
@@ -24,12 +24,12 @@
 - **Unmodified:** Existing Phase 4.7 transcript files were **not** shifted. Perceptual lip sync remains labeled `unverified_requires_human_preview`.
 
 ## 3. Modules Implemented (`scripts/timeline/`)
-- [__init__.py](scripts/timeline/__init__.py) — Exact `fractions.Fraction` helpers, half-open `[start, end)` overlap/merge math.
-- [sync_verifier.py](scripts/timeline/sync_verifier.py) — Stream PTS / WAV offset verifier (`sync_verification.json`).
-- [engine.py](scripts/timeline/engine.py) — Three versioned timelines (`source_inventory`, `assembly_timeline`, `edited_timeline`), repeated occurrence support, ambiguity detection, ripple/non-ripple removal, audio-only mute, protected intervals, logical tracks, and effect anchor remapping/partial-trim/orphaning.
-- [history.py](scripts/timeline/history.py) — Undo, redo, named checkpoints, diffs, and atomic JSON commits.
-- [preview_renderer.py](scripts/timeline/preview_renderer.py) — PyAV `libswscale` + `libx264 veryfast` (optional `h264_nvenc` fallback) draft preview renderer with deterministic content-based cache key, explicit black+silence gaps, audio mute, and atomic validation-before-replace.
-- [run_timeline_phase410.py](scripts/run_timeline_phase410.py) — Generates real `phase4_real_test` artifacts + draft preview MP4 without auto-approving any proposal.
+- [__init__.py](../../scripts/timeline/__init__.py) — Exact `fractions.Fraction` helpers, half-open `[start, end)` overlap/merge math.
+- [sync_verifier.py](../../scripts/timeline/sync_verifier.py) — Stream PTS / WAV offset verifier (`sync_verification.json`).
+- [engine.py](../../scripts/timeline/engine.py) — Three versioned timelines (`source_inventory`, `assembly_timeline`, `edited_timeline`), repeated occurrence support, ambiguity detection, ripple/non-ripple removal, audio-only mute, protected intervals, logical tracks, and effect anchor remapping/partial-trim/orphaning.
+- [history.py](../../scripts/timeline/history.py) — Undo, redo, named checkpoints, diffs, and atomic JSON commits.
+- [preview_renderer.py](../../scripts/timeline/preview_renderer.py) — PyAV `libswscale` + `libx264 veryfast` (optional `h264_nvenc` fallback) draft preview renderer with deterministic content-based cache key, explicit black+silence gaps, audio mute, and atomic validation-before-replace.
+- [run_timeline_phase410.py](../../scripts/run_timeline_phase410.py) — Generates real `phase4_real_test` artifacts + draft preview MP4 without auto-approving any proposal.
 
 ## 4. Final Timing Verification & Human Approval Commit (`phase4_real_test`)
 - **Output Timing Discrepancy Root Cause:** Source `raw/phase4_real_test.mp4` is VFR at `~30.110 fps` (`32220000/1070071`), so the `41.800s` retained span contains `1,259` real frames. Previously assigning `rf.pts = v_cursor` at `30/1` CFR stretched video to `41.9667s` (`|V-A| = 153.33 ms`).
@@ -47,7 +47,7 @@
   - Remaining **13** Phase 4.9 proposals remain **`pending`**.
 - **Committed Revision:** **`rev_0002_7217a0`** (`projects/phase4_real_test/timeline/edited_timeline.json`, `approvals.json`, `timeline_history.json`). Duplicate execution verified **blocked**.
 - **Raw SHA-256 Preserved:** `True`.
-- **Preview File:** [phase4_real_test_draft_480p.mp4](projects/phase4_real_test/timeline/previews/phase4_real_test_draft_480p.mp4)
+- **Preview File:** \projects/phase4_real_test/timeline/previews/phase4_real_test_draft_480p.mp4\ *(Historical local artifact — intentionally excluded from the public repository)*
 
 ## 5. Artifacts Generated (`projects/phase4_real_test/timeline/`)
 - `source_inventory.json`, `assembly_timeline.json`, `edited_timeline_draft.json`, `timeline_mapping.json`, `timeline_history.json`, `timeline_review.md`, `sync_verification.json`, `previews/phase4_real_test_draft_480p.mp4`, `previews/phase4_real_test_draft_480p.json`.

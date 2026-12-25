@@ -1,7 +1,7 @@
 # Tharun-AI-Studio — Creator Reference Profiles (`THARUN'S TAKE`)
 
 > **Status:** Canonical genre-aware editing reference profile (documentation baseline; not an automated approval template).
-> **Linked from:** [ARCHITECTURE.md](ARCHITECTURE.md) and [project-instructions.md](.agents/rules/project-instructions.md).
+> **Linked from:** [ARCHITECTURE.md](../ARCHITECTURE.md) and [project-instructions.md](../.agents/rules/project-instructions.md).
 
 ## Core Identity Rule: `THARUN'S TAKE`
 

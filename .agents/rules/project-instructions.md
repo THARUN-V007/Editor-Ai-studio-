@@ -1,8 +1,8 @@
 # Tharun-AI-Studio — Project Agent Instructions (Enhanced Plan C)
 
 Follow these rules in every task within this workspace. Authoritative references:
-- Architecture & roadmap: [ARCHITECTURE.md](ARCHITECTURE.md)
-- Creator reference profiles (`THARUN'S TAKE`): [config/creator-reference-profiles.md](config/creator-reference-profiles.md)
+- Architecture & roadmap: [ARCHITECTURE.md](../../ARCHITECTURE.md)
+- Creator reference profiles (`THARUN'S TAKE`): [config/creator-reference-profiles.md](../../config/creator-reference-profiles.md)
 
 ## 1. Current Status & Scope Discipline
 - **Enhanced Plan C** is finalized. **Phases 1–5B.4 are TECHNICALLY COMPLETE — AWAITING HUMAN WORKFLOW ACCEPTANCE** (optional-asset partial success, Pixabay/Pexels/Wikimedia settings, Remotion adapters, incremental preview cache, duplicate suppression, `66/66` deterministic + `5/5` Chrome CDP tests passed, `₹0` additional spend).
@@ -30,7 +30,7 @@ Follow these rules in every task within this workspace. Authoritative references
 
 ## 4. Timelines, Sync, Transcription & Review Status
 - Maintain separate **original source**, **assembly**, and **edited** timelines. Support mixed resolutions, frame rates, repeated clips, and rearrangements without losing source identity. Never assume source audio timestamps equal source video timestamps.
-- **Unresolved A/V Sync Offset:** Verify and resolve the observed **`0.073604`s** source audio stream start offset during timeline integration. Do **not** blindly shift existing timestamps.
+- **Source A/V Stream Offsets (Handled in Phase 4.10):** `0.073604167s` (`phase4_real_test.mp4`) and `0.099604167s` (`phase4_test.mp4`) are legitimate container offsets; existing transcripts are preserved untouched and `preview_renderer.py` uses raw PTS (`153.33ms → ~0.01ms` on the verified test; not a universal guarantee). Never blindly shift existing timestamps; validate multi-clip, VFR, and `1080p60` projects separately.
 - Do **not** treat VAD boundaries as exact word-level timestamps.
 - Keep **narration**, **BGM**, **meme dialogue**, and **SFX** tracks separate.
 - Use **timestamped keyframes** first; request targeted video segments only when keyframes are insufficient.
@@ -39,7 +39,7 @@ Follow these rules in every task within this workspace. Authoritative references
 - Human verification must never bypass structural errors (missing/duplicate/unknown IDs or invalid timestamps).
 
 ## 5. Creative Editing, Assets, Manual Controls & Safety
-- Follow [config/creator-reference-profiles.md](config/creator-reference-profiles.md) as general creative direction to build the distinct **`THARUN'S TAKE`** identity. Request project-specific approval for each video; learned preferences are recommendations only.
+- Follow [config/creator-reference-profiles.md](../../config/creator-reference-profiles.md) as general creative direction to build the distinct **`THARUN'S TAKE`** identity. Request project-specific approval for each video; learned preferences are recommendations only.
 - Analyse speech, visuals, context, and creative value before recommending cuts. **Absence of speech must never be the sole reason for removing footage.** Preserve meaningful silent actions, comedy reactions, and dramatic pauses.
 - Every proposed supporting asset must include creative reason, speech/visual context, source clip ID, source timestamp, edited placement, duration, overlay/cutaway mode, source reference, licensing status, and approval status. Never substitute stock/generated visuals as factual documentary evidence. Do not auto-download assets without permission. Use marked placeholders + a consolidated missing asset report for unavailable essential material.
 - Support manual timestamp-based editing at any stage with explicit timeline selection, stable clip/instance IDs, edit-version binding, ripple deletion default (optional preserve-gap), undo/redo/restore, pre-apply validation, dependent recalculation, and selective reanalysis.
@@ -51,5 +51,5 @@ Follow these rules in every task within this workspace. Authoritative references
 - Track runtime telemetry (AI usage, manual time, processing/render time, cache reuse, correction frequency) and distinguish automated technical quality checks from creative judgments requiring user review.
 
 ## 7. Permanent Reporting & Token Optimization Policy
-- Store full technical phase reports locally at `docs/reports/PHASE_<number>_REPORT.md` and keep [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) up to date.
+- Store full technical phase reports locally at `docs/reports/PHASE_<number>_REPORT.md` and keep [docs/PROJECT_STATUS.md](../../docs/PROJECT_STATUS.md) up to date.
 - End every phase in chat with a compact **`CHATGPT REVIEW SUMMARY`** (~300–600 words, sections A–K) instead of repeating full architecture, completed reports, code, or large logs. Never hide failures; label status accurately (*implemented / mock tested / live verified / advertised-untested / unsupported / deferred*).

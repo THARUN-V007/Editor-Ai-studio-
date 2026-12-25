@@ -111,6 +111,7 @@ Tests requiring excluded private development fixtures (`raw/phase4_real_test.mp4
 - **Architecture Specification:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Permanent Rules & Creative Standards:** [.agents/rules/project-instructions.md](.agents/rules/project-instructions.md)
 - **Historical Phase Reports:** [docs/reports/](docs/reports/)
+- **Final Publication & Hygiene Audit:** [docs/V1_PUBLICATION_REPORT.md](docs/V1_PUBLICATION_REPORT.md)
 - **Creator Reference Profiles:** [config/creator-reference-profiles.md](config/creator-reference-profiles.md)
 
 ## 9. License & Contributing

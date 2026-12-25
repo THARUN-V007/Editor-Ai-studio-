@@ -45,7 +45,7 @@ Authoritative companion documents:
    - Support mixed resolutions, frame rates, repeated clips, and clip rearrangements without losing source identity.
    - **Never** assume source audio timestamps are automatically identical to source video timestamps.
 3. **Separate Audio Tracks:** Keep **Narration**, **BGM**, **Meme dialogue**, and **SFX** tracks independent.
-4. **Unresolved A/V Sync Offset:** The observed source audio stream start offset of **`0.073604` seconds** must be verified and resolved during future timeline integration. **Do not blindly shift existing timestamps.**
+4. **Source A/V Stream Offsets (Handled in Phase 4.10):** Legitimate source container audio stream start offsets were measured at **`0.073604167`s** (`phase4_real_test.mp4`) and **`0.099604167`s** (`phase4_test.mp4`). Existing transcripts were preserved untouched; `scripts/timeline/preview_renderer.py` decodes raw presentation timestamps, reducing measured video/audio duration discrepancy from `153.33ms` to approximately **`0.01ms`** on the verified test (human review accepted perceptual sync). Note: `0.01ms` applies to that verified test — not a universal guarantee for all footage or future renderers. Standard AAC encoder padding remains a separate codec concern; multi-clip, VFR, and real `1080p60` validation remain required.
 5. **Visual Analysis Input:** Use **timestamped keyframes** as the primary visual analysis input. Request targeted video segments only when keyframes are insufficient.
 6. **Transcription Policy, Review Status & Reuse:**
    - Local Python controls timestamps and audio segmentation; batch speech segments for Gemini Web and cache successful responses.
@@ -210,7 +210,12 @@ Distinguish **automated technical checks** from **creative judgments requiring u
   - **Selected default (`auto`):** `pyav_libswscale_libx264_veryfast` — reduced `raw/phase4_real_test.mp4` (`9.0s–14.0s`, `480p`, `151` frames, audio included) from **`32.260s` → `1.099s` (`29.35×` speedup)** with `0.053 MB` peak Python traced memory and `229 KB` output size.
   - **Optional GPU backend (`--backend nvenc` / `nvenc_p1`):** Verified (`2.766s` for `nvenc_p1`, `583 KB` output; session init overhead makes CPU faster for short ~5s clips). Automatically falls back to CPU if GPU init fails.
   - **Caching & Atomic Writes:** Deterministic SHA-256 cache key (source hash, interval, context, resolution, backend, version); validates MP4 decodability before reusing or atomically replacing outputs.
-- **Unresolved A/V Sync Offsets:** `0.073604s` (`phase4_real_test.mp4`) and `0.099604s` (`phase4_test.mp4`) preserved verbatim; never blindly shifted.
+- **Source A/V Stream Offsets (Handled in Phase 4.10):** `0.073604167s` (`phase4_real_test.mp4`) and `0.099604167s` (`phase4_test.mp4`) are legitimate container stream offsets preserved verbatim (never blindly shifted). Raw-PTS decoding reduced the verified test's `|V-A|` discrepancy from `153.33ms` to `~0.01ms` (not a universal guarantee; AAC padding and multi-clip/VFR/1080p60 validation remain separate).
+
+### Expected Project Size, Production Target & Batch/Multi-Output Production
+- **Expected Footage:** Typical raw footage **5–15 minutes** (longer vlogs and multi-clip projects also supported); `4K30`, `1080p30`, `1080p60`, and VFR mobile video; both portrait and landscape input.
+- **Content Production Target (Flexible):** Target **~4–5 short-form videos + 1 long-form video** per editing cycle where footage and story quality warrant — never a mandatory quota and never auto-exporting unnecessary aspect ratios. Each output maintains its own approved timeline, publishing settings, composition, captions (where enabled), and export validation.
+- **Future Multi-Output / Batch Reuse:** Reuse validated transcripts/visual analysis, share permitted asset caches across related outputs, keep independent output timelines/approvals, avoid duplicated AI processing, queue renders within hardware/storage constraints (`i5 13th Gen HX`, `RTX 4050`, `16 GB RAM`, `130 GB` local / `~5 TB` cloud, `₹0` mandatory paid APIs), preserve project isolation, and track verified final outputs.
 
 ### Phase 4.8A.4 — Production Integration Hardening *(Finalized Decisions)*
 1. **Transcription Split:** **Gemini Web** remains the primary transcription and translation provider. **ACP native audio** (`promptCapabilities.audio=true`, live verified on `phase4_test.wav` in `15.34s` with accurate Tamil/Tanglish/English + vocal/pause/noise observations) supplements creative and vocal analysis and is evaluated as a future alternative.

@@ -55,8 +55,8 @@
 - **Deterministic Tests:** **`66/66` passed** (`dashboard/test_phase5b4.py` `5/5` + `61/61` existing regressions).
 - **Real Headless Chrome CDP Tests:** **`5/5` passed** (`build 5B.4 · ffaeb2`, duplicate suppression `27 active / 16 hidden`, Settings Providers panel rendering Pixabay/Pexels/Wikimedia Commons).
 - **Screenshots:**
-  - [editor_5b4_1366x768.png](docs/reports/screenshots/editor_5b4_1366x768.png) — `Current Edit` (`480x854 · preserve_original`, `00:41.813`) loaded cleanly.
-  - [settings_5b4_1366x768.png](docs/reports/screenshots/settings_5b4_1366x768.png) — `Stock & Factual Media Providers`, Quota (`51.2%` weekly), Storage (`1695.35 MB / 130 GB = 1.27%`).
+  - \docs/reports/screenshots/editor_5b4_1366x768.png\ *(Historical local artifact — intentionally excluded from the public repository)* — `Current Edit` (`480x854 · preserve_original`, `00:41.813`) loaded cleanly.
+  - \docs/reports/screenshots/settings_5b4_1366x768.png\ *(Historical local artifact — intentionally excluded from the public repository)* — `Stock & Factual Media Providers`, Quota (`51.2%` weekly), Storage (`1695.35 MB / 130 GB = 1.27%`).
 - **Raw Media:** `raw/phase4_real_test.mp4` SHA-256 unchanged (`5e8cca82...efa229`).
 
 ---

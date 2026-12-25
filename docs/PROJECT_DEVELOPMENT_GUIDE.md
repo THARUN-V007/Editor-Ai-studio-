@@ -11,7 +11,9 @@
 
 - **Supported Content:** Narrative/storytelling & semi-podcast videos (`@kabil_an` inspiration), short daily-life vlogs (`Kisteniks` description), and long entertainment vlogs (`VJ Sidhu Vlogs` inspiration).
 - **Language:** Tamil/Tanglish narration (with occasional English/Hindi), transcribed via Silero VAD + manual **Gemini Web** upload/JSON import.
-- **Media Formats:** Landscape and portrait footage; `4K30`, `1080p30`, `1080p60`, and variable-frame-rate (VFR) mobile MP4s; multi-clip projects.
+- **Media Formats & Project Size:** Typical raw footage **5–15 minutes** (longer vlogs & multi-clip projects supported); landscape & portrait input; `4K30`, `1080p30`, `1080p60`, and VFR mobile MP4s.
+- **Content Production Target (Flexible):** Target **~4–5 short-form videos + 1 long-form video** per editing cycle where story quality permits — not a mandatory quota and distinct from exporting multiple aspect ratios. Each output has its own approved timeline, publishing config, composition, captions (where enabled), and export validation.
+- **Batch & Multi-Output Design:** Reuse validated transcripts/visual analysis and permitted asset caches across related outputs; maintain independent timelines/approvals; avoid duplicated AI calls; queue renders within `130 GB` local storage / `16 GB` RAM / `RTX 4050` limits; preserve project isolation and track verified outputs.
 - **Zero-Additional-Budget Constraint:** No mandatory paid APIs or cloud rendering fees.
 - **Permanent Creative Rules:**
   - Speaker's face, expressions, personality, and storytelling remain primary.
@@ -195,7 +197,7 @@ Security: Strictly loopback (`127.0.0.1:8765`), blocks cross-origin state-changi
 ## I. Important Technical Lessons
 
 1. **Tamil/Tanglish ASR:** Local Whisper misrecognized Tanglish; manual Gemini Web upload/JSON import with locked VAD timestamps solved accuracy at `₹0`.
-2. **A/V stream start offsets:** Mobile MP4s carried `0.073604s` / `0.099604s` leading audio offsets — raw PTS decoding solved sync (`0.01ms`) without shifting transcripts.
+2. **A/V stream start offsets (Handled in Phase 4.10):** Mobile MP4s carried legitimate container audio offsets (`0.073604167s` on `phase4_real_test.mp4`, `0.099604167s` on `phase4_test.mp4`). Raw-PTS decoding reduced the verified test's `|V-A|` discrepancy from `153.33ms` to `~0.01ms` (accepted perceptually by human review; **not** a universal guarantee for all footage or future renderers; AAC padding remains a separate codec concern).
 3. **HTTP `405` stale backend (5B.2):** `StaticFiles` served updated frontend live from disk while an old Python server PID lacked new `POST` routes. Solved via `/api/build` + `#backendMismatchBanner`.
 4. **Missing preview `404` (5B.3):** Frontend requested `v5b_active` unconditionally. Fixed by checking `v5b_preview.available`.
 5. **Optional-asset `409` blocking (5B.4):** Separated `waiting_for_assets` from `blocked_ids`.

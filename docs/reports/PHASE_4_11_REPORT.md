@@ -78,14 +78,14 @@
 
 ### A. Python Import Diagnostics (Root Cause & Fix)
 - **Root Cause:** All 7 `agent_integration.*` imports resolved at runtime under `.venv\Scripts\python.exe` (`ALL_7_IMPORTS_OK`, `ACP_SERVICE_IMPORT_OK`), but there was no `pyrightconfig.json` or `.vscode/settings.json` declaring `scripts/` as a static-analysis import root.
-- **Fix:** Added portable workspace-relative [pyrightconfig.json](pyrightconfig.json) (`extraPaths: ["scripts"]`, `venv: ".venv"`) and [.vscode/settings.json](.vscode/settings.json) (`python.defaultInterpreterPath`, `python.analysis.extraPaths`). Zero `type: ignore` hacks, zero duplicate modules, zero diagnostic suppression.
+- **Fix:** Added portable workspace-relative [pyrightconfig.json](../../pyrightconfig.json) (`extraPaths: ["scripts"]`, `venv: ".venv"`) and \.vscode/settings.json\ *(Historical local artifact — intentionally excluded from the public repository)* (`python.defaultInterpreterPath`, `python.analysis.extraPaths`). Zero `type: ignore` hacks, zero duplicate modules, zero diagnostic suppression.
 - **Runtime Portability:** Replaced hardcoded `DEFAULT_AGY_PATH` in `dashboard/acp_service.py` with `find_agy_executable()` checking `THARUN_STUDIO_AGY_EXE`, optional `config/local_tools.json`, `PATH`, and `Path.home()`-relative default install paths.
 
 ### B. Operation Semantics Check (`prop_acp_001`)
 - `exclude_transcription` is listed in `ALLOWED_OPERATIONS` and **excluded** from `CUT_LIKE_OPERATIONS` (`frozenset({"remove_video_audio"})`). It is an analysis/transcription-stage metadata directive (preserving video/audio intact), not a timeline cut. `scripts/timeline/engine.py` does not implement it as a timeline mutation op.
 
 ### C. Git / Source Control Finding
-- Root `Tharun-AI-Studio/` is **not** a git repository (`fatal: not a git repository`). The IDE's ~526 source-control changes originate from the nested **`motion-engine/.git`** repo (`Test-Path motion-engine/.git` = `True`). Added a clean root [.gitignore](.gitignore) for reproducible generated artifacts without touching `motion-engine/.git` or deleting any files.
+- Root `Tharun-AI-Studio/` is **not** a git repository (`fatal: not a git repository`). The IDE's ~526 source-control changes originate from the nested **`motion-engine/.git`** repo (`Test-Path motion-engine/.git` = `True`). Added a clean root [.gitignore](../../.gitignore) for reproducible generated artifacts without touching `motion-engine/.git` or deleting any files.
 
 ### D. Isolated Headless Chrome Verification (Screenshots Captured)
 - Ran `chrome.exe --headless=new` with an isolated temporary `--user-data-dir` (zero user profile touched) against `http://127.0.0.1:8767/`.
@@ -104,7 +104,7 @@
 - **Anti-Reload Guard:** Keyed `loadedMediaKey` by `project_id + mediaMode + (preview.cache_key || revision_id)` so approvals/polling never reload unchanged video.
 - **Approval vs. Execution Status:** Added derived `derived_execution_state` (`applied`, `approved_awaiting_execution`, `approved_engine_unavailable`, `pending_approval`, `rejected`, `deferred`) without altering existing audit history. On `phase4_real_test`: `prop_001`/`prop_003`/`prop_004` show **`applied`** (`engine_ok=True`); user-approved deferred ops (e.g., `prop_005`, `prop_013`) show **`approved_engine_unavailable` (`engine N/A`)**.
 - **Layout Polish:** Dark-themed scrollbars (`scrollbar-color`, `::-webkit-scrollbar`), taller `72px` timeline track, wrapping right-panel toolbar.
-- **Screenshot Verified:** [editor_1366x768_fixed.png](docs/reports/screenshots/editor_1366x768_fixed.png) (`91,349` B) + DOM verified `tlFitBtn`, `tl-tick first/last`, `applied`, and `deferred engine` badges.
+- **Screenshot Verified:** \docs/reports/screenshots/editor_1366x768_fixed.png\ *(Historical local artifact — intentionally excluded from the public repository)* (`91,349` B) + DOM verified `tlFitBtn`, `tl-tick first/last`, `applied`, and `deferred engine` badges.
 - **Regressions:** **`32/32` passed** (`8/8` dashboard, `4/4` timeline, `6/6` creative_director, `8/8` mock_acp, `6/6` hardening_48a4).
 
 ### G. Remaining Limitations

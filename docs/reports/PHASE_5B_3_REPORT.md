@@ -61,8 +61,8 @@
 - **Deterministic Tests:** `61/61` (`dashboard/test_phase5b3.py` `6/6` + `55` existing regressions; moving-video cutaway `video_ops_count == 1`, narration audio preserved, SSRF blocked, upload+bind+apply verified, duplicates skipped).
 - **Real Headless Chrome CDP Tests:** `6/6` (`build 5B.3 · 320e57`, zero `404` video request on missing preview, counters `31/31`, zero false `Engine Unavailable`, Assets tab `4` missing asset cards, SSRF URL `http://127.0.0.1:8765/api/build` blocked in UI).
 - **Screenshots:**
-  - [editor_5b3_1366x768.png](docs/reports/screenshots/editor_5b3_1366x768.png)
-  - [assets_5b3_1366x768.png](docs/reports/screenshots/assets_5b3_1366x768.png)
+  - \docs/reports/screenshots/editor_5b3_1366x768.png\ *(Historical local artifact — intentionally excluded from the public repository)*
+  - \docs/reports/screenshots/assets_5b3_1366x768.png\ *(Historical local artifact — intentionally excluded from the public repository)*
 - **Raw Media:** `raw/phase4_real_test.mp4` SHA-256 unchanged (`5e8cca82...efa229`). User's `rev_0004_3a2fd4` untouched.
 
 ---

@@ -8,25 +8,25 @@
 ---
 
 ## 1. Architecture & Modules Implemented (`scripts/creative_director/`)
-- [__init__.py](scripts/creative_director/__init__.py) — `PLAN_SCHEMA_VERSION = "1.0.0"`.
-- [profiles.py](scripts/creative_director/profiles.py) — Genre-specific creative profiles (`narrative` `@kabil_an`, `short_vlog` `Kisteniks`, `long_vlog` `VJ Sidhu Vlogs`) + automatic/override editing intensity (`low`, `balanced`, `high`, `auto`), zero rigid effect quotas.
-- [preferences.py](scripts/creative_director/preferences.py) — Global/genre/project editable preference store requiring `>= 2` consistent feedback signals before forming soft genre tendencies; `auto_approve_enabled` permanently `False`.
-- [normalizer.py](scripts/creative_director/normalizer.py) — Combines single/multi-clip Phase 4.7 effective transcripts (`validation_state.json` authoritative over Gemini's original flag, preserving `seg_0011` historical uncertainty) and Phase 4.8 visual manifests/contact sheets; keeps source/assembly/edited timelines distinct and preserves unresolved A/V offsets verbatim.
-- [plan_validator.py](scripts/creative_director/plan_validator.py) — Validates project/proposal schemas, allows compatible overlaps (BGM + overlay + zoom), flags mutually exclusive destructive conflicts (`remove_video_audio` vs. `preserve_pause` / `cover_visual_keep_narration`), enforces protected intervals, checks dependencies, flags unresolved A/V sync cut warnings, integrates grouped approval with `ApprovalManager`, and supports targeted modification with diff/revision history and dependent invalidation.
-- [renderer.py](scripts/creative_director/renderer.py) — Outputs `creative_plan.json`, `creative_plan_review.md`, `asset_requirements.json`, `asset_requirements.md`, and `analysis_usage.json`.
-- [director.py](scripts/creative_director/director.py) — Reuses `ACPClient`, `context_bundle`, `model_router`, `quota_manager`, and `compute_proposal_hash`; supports single frugal live ACP call (with selective contact sheet attachment) and offline mock mode.
-- [run_creative_director.py](scripts/run_creative_director.py) — Primary CLI entry point.
+- [__init__.py](../../scripts/creative_director/__init__.py) — `PLAN_SCHEMA_VERSION = "1.0.0"`.
+- [profiles.py](../../scripts/creative_director/profiles.py) — Genre-specific creative profiles (`narrative` `@kabil_an`, `short_vlog` `Kisteniks`, `long_vlog` `VJ Sidhu Vlogs`) + automatic/override editing intensity (`low`, `balanced`, `high`, `auto`), zero rigid effect quotas.
+- [preferences.py](../../scripts/creative_director/preferences.py) — Global/genre/project editable preference store requiring `>= 2` consistent feedback signals before forming soft genre tendencies; `auto_approve_enabled` permanently `False`.
+- [normalizer.py](../../scripts/creative_director/normalizer.py) — Combines single/multi-clip Phase 4.7 effective transcripts (`validation_state.json` authoritative over Gemini's original flag, preserving `seg_0011` historical uncertainty) and Phase 4.8 visual manifests/contact sheets; keeps source/assembly/edited timelines distinct and preserves unresolved A/V offsets verbatim.
+- [plan_validator.py](../../scripts/creative_director/plan_validator.py) — Validates project/proposal schemas, allows compatible overlaps (BGM + overlay + zoom), flags mutually exclusive destructive conflicts (`remove_video_audio` vs. `preserve_pause` / `cover_visual_keep_narration`), enforces protected intervals, checks dependencies, flags unresolved A/V sync cut warnings, integrates grouped approval with `ApprovalManager`, and supports targeted modification with diff/revision history and dependent invalidation.
+- [renderer.py](../../scripts/creative_director/renderer.py) — Outputs `creative_plan.json`, `creative_plan_review.md`, `asset_requirements.json`, `asset_requirements.md`, and `analysis_usage.json`.
+- [director.py](../../scripts/creative_director/director.py) — Reuses `ACPClient`, `context_bundle`, `model_router`, `quota_manager`, and `compute_proposal_hash`; supports single frugal live ACP call (with selective contact sheet attachment) and offline mock mode.
+- [run_creative_director.py](../../scripts/run_creative_director.py) — Primary CLI entry point.
 
 ## 2. Live Real-World Narrative Test (`phase4_real_test`)
 - **Command:** `.venv\Scripts\python.exe scripts/run_creative_director.py --project phase4_real_test --genre narrative --clip-id phase4_real_test_5e8cca82 --visual-manifest cache/analysis/phase4_real_test/visual/visual_manifest.json --transcript cache/transcripts/gemini/phase4_real_test/source_transcript.json --validation-state cache/segments/phase4_real_test/gemini_batches/validation_state.json`
 - **Result:** `plan_phase4_real_test_v1` | **`mode=live_acp`** | **`story_sections=11`** | **`proposals=16`** | **`assets=7`** | **`valid=True`** | **`warnings=2`** (A/V offset `0.073604167s` on `prop_001` & `prop_003`) | **`conflicts=0`** | **`time=83.27s`**.
 - **Evidence Grounding Verified:** Grounded in `sheet_001.jpg` (bright blue/purple laptop screen left, warm indoor `luma 96–98`), preserved `1.136s` reflective pause (`19.13–20.26s`, `prop_004`), recognized human-approved `seg_0011` (`"Cut it."`) as an outtake cue rather than an unresolved transcript blocker, held close-up for the emotional climax (`prop_012`), emitted caption guidance only (`prop_016`), and produced zero fabricated URLs.
 - **Generated Artifacts:**
-  - [creative_plan.json](projects/phase4_real_test/creative_plan/creative_plan.json)
-  - [creative_plan_review.md](projects/phase4_real_test/creative_plan/creative_plan_review.md)
-  - [asset_requirements.json](projects/phase4_real_test/creative_plan/asset_requirements.json)
-  - [asset_requirements.md](projects/phase4_real_test/creative_plan/asset_requirements.md)
-  - [analysis_usage.json](projects/phase4_real_test/creative_plan/analysis_usage.json)
+  - \projects/phase4_real_test/creative_plan/creative_plan.json\ *(Historical local artifact — intentionally excluded from the public repository)*
+  - \projects/phase4_real_test/creative_plan/creative_plan_review.md\ *(Historical local artifact — intentionally excluded from the public repository)*
+  - \projects/phase4_real_test/creative_plan/asset_requirements.json\ *(Historical local artifact — intentionally excluded from the public repository)*
+  - \projects/phase4_real_test/creative_plan/asset_requirements.md\ *(Historical local artifact — intentionally excluded from the public repository)*
+  - \projects/phase4_real_test/creative_plan/analysis_usage.json\ *(Historical local artifact — intentionally excluded from the public repository)*
 
 ## 3. Quota & Resource Usage (Live ACP)
 - **Before:** Weekly `83.97%` (`0.839723`) | 5-hour `63.28%` (`0.632836`)
