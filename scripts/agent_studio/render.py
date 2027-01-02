@@ -22,7 +22,7 @@ from typing import Any, Callable
 from .document import fps_fraction, layout
 from .media import SAFE_INPUT, MediaError, parse_loudness, probe, run_ffmpeg
 
-RENDERER_VERSION = "1"
+RENDERER_VERSION = "2"
 SR = 48000
 AFMT = f"aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo"
 SEGMENT_CACHE_LIMIT = 10 * 1024**3
@@ -152,7 +152,7 @@ class Renderer:
     # ---- stage 1: one segment per clip
     def segment_key(self, row: dict[str, Any]) -> str:
         c = {k: v for k, v in row["clip"].items() if k not in ("id", "origin", "transition")}
-        shas = [self.doc["media"][m]["sha256"] for m in (c.get("media_id"), c["color"].get("lut_media_id")) if m]
+        shas = [self.doc["media"][m]["sha256"] for m in (c.get("media_id"), c["color"].get("lut_media_id"), (c.get("audio_from") or {}).get("media_id")) if m]
         return _digest([RENDERER_VERSION, c, shas, row["frames"], str(self.fps), self.W, self.H,
                         self.doc["output"]["background"], self.prof["segment"]])
 
@@ -203,6 +203,10 @@ class Renderer:
                 flags = "flags=lanczos:out_color_matrix=bt709:out_range=tv"
                 fill = (f"scale={W}:{H}:force_original_aspect_ratio=increase:force_divisible_by=2:{flags},"
                         f"crop={W}:{H}:(iw-{W})*{fx}:(ih-{H})*{fy}")
+                if c.get("track") and c["fit"] == "cover" and c["kind"] == "media":
+                    px, py = self.track_exprs(c, dur)
+                    fill = (f"scale={W}:{H}:force_original_aspect_ratio=increase:force_divisible_by=2:{flags},"
+                            f"crop={W}:{H}:x='clip(({px})*iw-{W}/2,0,iw-{W})':y='clip(({py})*ih-{H}/2,0,ih-{H})'")
                 inside = f"scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2:{flags}"
                 if c["fit"] == "cover":
                     chain.append(fill)
@@ -235,8 +239,22 @@ class Renderer:
             graph = "[0:v:0]" + ",".join(chain) + "[v]"
 
             samples = round(row["frames"] / self.fps * SR)
-            if c["kind"] == "media" and media["has_audio"] and not c["muted"]:
+            other = c.get("audio_from") if c["kind"] == "media" else None
+            source, has_sound = "0:a:0", c["kind"] == "media" and media["has_audio"]
+            lead = 0.0
+            if other:
+                sound, begin = self.doc["media"][other["media_id"]], c["in"] + other["offset"]
+                has_sound = begin < sound["duration"] and begin + span > 0
+                if has_sound:
+                    lead = max(0.0, -begin)
+                    inputs = [*inputs, "-ss", n(max(0.0, begin)), "-t", n(span - lead if c["reverse"] else span - lead + 0.5), *SAFE_INPUT, "-i", str(self.resolve(other["media_id"]))]
+                    source = "1:a:0"
+            if has_sound and not c["muted"]:
                 a = ["aresample=async=1:first_pts=0", AFMT]
+                if lead:
+                    a.append(f"adelay={round(lead * 1000)}:all=1")
+                if other and c["reverse"]:  # pad first, or a short recording would reverse out of place
+                    a.append(f"apad,atrim=end_sample={round(span * SR)}")
                 if c["reverse"]:
                     a.append("areverse")
                 a += _atempo(c["speed"])
@@ -248,7 +266,7 @@ class Renderer:
                 # Always at least an 8 ms fade at each edge: inaudible, but stops clicks on hard cuts.
                 fi, fo = max(0.008, min(c["fade_in"], dur)), max(0.008, min(c["fade_out"], dur))
                 a += [AFMT, f"apad,atrim=end_sample={samples}", f"afade=t=in:d={n(fi)}", f"afade=t=out:st={n(max(0, dur - fo))}:d={n(fo)}"]
-                graph += ";[0:a:0]" + ",".join(a) + "[a]"
+                graph += f";[{source}]" + ",".join(a) + "[a]"
             else:
                 graph += f";anullsrc=r={SR}:cl=stereo,atrim=end_sample={samples},{AFMT}[a]"
             (work / "graph.txt").write_text(graph, encoding="utf-8")
@@ -259,6 +277,19 @@ class Renderer:
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return out
+
+    @staticmethod
+    def track_exprs(c: dict[str, Any], dur: float) -> tuple[str, str]:
+        """Subject path as crop expressions; points are in source time, so they survive splits and speed changes."""
+        pts = sorted(({"t": (c["out"] - q["t"] if c["reverse"] else q["t"] - c["in"]) / c["speed"], "x": q["x"], "y": q["y"], "ease": "ease_in_out"}
+                      for q in c["track"]), key=lambda q: q["t"])
+        first = max((i for i, q in enumerate(pts) if q["t"] <= 0), default=0)
+        last = min((i for i, q in enumerate(pts) if q["t"] >= dur), default=len(pts) - 1)
+        pts = pts[first:max(first, last) + 1]
+        if len(pts) > 60:  # keeps the expression within what FFmpeg can parse
+            step = len(pts) / 60
+            pts = [pts[int(k * step)] for k in range(60)] + [pts[-1]]
+        return _ease_expr(pts, "x", "t"), _ease_expr(pts, "y", "t")
 
     def prune_cache(self) -> None:
         """Keep the segment cache under its cap, oldest first, sparing segments this render needs."""

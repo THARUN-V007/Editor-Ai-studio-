@@ -120,6 +120,10 @@ OPS: dict[str, dict[str, Any]] = {
     "blur_region": {"doc": "Hide a face, plate or screen: blur box x,y,w,h (0-1, top-left origin) on a clip; start/end are seconds from clip start.",
                     "params": {"clip_id": (STR, REQ), "x": (NUM, REQ, 0, 1), "y": (NUM, REQ, 0, 1), "w": (NUM, REQ, 0.01, 1), "h": (NUM, REQ, 0.01, 1),
                                "start": (NUM, 0, 0, 86400), "end": (NUM, None, 0, 86400)}},
+    "set_focus_track": {"doc": "Keep a moving subject in frame when cropping. points: [{t, x, y}], t in SOURCE seconds, x/y the subject's centre in the source picture (0-1). [] clears.",
+                        "params": {"clip_id": (STR, REQ), "points": (LIST, REQ)}},
+    "replace_clip_audio": {"doc": "Use sound from a separate recording for a clip; it stays in sync through later cuts. offset: sound_time = clip_source_time + offset (sync_sound finds it). Omit media_id to go back.",
+                           "params": {"clip_id": (STR, REQ), "media_id": (STR, None), "offset": (NUM, 0, -86400, 86400)}},
     # other tracks
     "add_overlay": {"doc": "Put B-roll, PiP, a logo or a meme over the main video. x,y = centre, width = share of frame width. fullscreen=true makes a cutaway. Muted by default.",
                     "params": {"media_id": (STR, REQ), "start": (NUM, REQ, 0, 86400), "duration": (NUM, None, 0.04, 3600),
@@ -378,7 +382,7 @@ def _base_clip(kind: str, dur: float) -> dict[str, Any]:
     return {"id": cid, "origin": cid, "kind": kind, "in": 0.0, "out": _r(dur), "speed": 1.0, "reverse": False,
             "volume_db": 0.0, "muted": False, "fit": "cover", "focus_x": 0.5, "focus_y": 0.5, "stabilize": False,
             "clean_voice": False, "smooth_slowmo": False, "fade_in": 0.0, "fade_out": 0.0, "transition": None,
-            "zoom": [], "color": {}, "effects": {}, "blur_regions": []}
+            "zoom": [], "color": {}, "effects": {}, "blur_regions": [], "track": [], "audio_from": None}
 
 
 def _apply_clip_props(clip: dict[str, Any], p: dict[str, Any]) -> None:
@@ -604,6 +608,30 @@ def _op_blur_region(doc, p, ctx):
     if p["x"] + p["w"] > 1.0001 or p["y"] + p["h"] > 1.0001:
         raise EditError("blur_region: the box runs outside the frame.")
     c["blur_regions"].append({k: p[k] for k in ("x", "y", "w", "h", "start", "end")})
+
+
+def _op_set_focus_track(doc, p, ctx):
+    points = []
+    for k in p["points"]:
+        try:
+            q = {"t": float(k["t"]), "x": float(k["x"]), "y": float(k.get("y", 0.5))}
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise EditError("set_focus_track: each point needs a numeric t, x and y.") from None
+        if not (0 <= q["t"] <= 86400 and 0 <= q["x"] <= 1 and 0 <= q["y"] <= 1):
+            raise EditError(f"set_focus_track: point out of range: {q}.")
+        points.append(q)
+    if len(points) > 400:
+        raise EditError("set_focus_track: at most 400 points.")
+    for c in _targets(doc, p["clip_id"]):
+        c["track"] = sorted(points, key=lambda q: q["t"])
+
+
+def _op_replace_clip_audio(doc, p, ctx):
+    if p["media_id"] and not _media(doc, p["media_id"], "audio", "video")["has_audio"]:
+        raise EditError(f"replace_clip_audio: '{p['media_id']}' has no sound.")
+    for c in _targets(doc, p["clip_id"]):
+        if c["kind"] == "media":
+            c["audio_from"] = {"media_id": p["media_id"], "offset": p["offset"]} if p["media_id"] else None
 
 
 def _op_add_overlay(doc, p, ctx):

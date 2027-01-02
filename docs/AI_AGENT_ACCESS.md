@@ -40,6 +40,19 @@ Create keys in the **AI Access** tab or with `python scripts/agent_keys.py creat
 
 **An AI on another computer.** The server listens only on this computer. To let a cloud AI in, point a tunnel you trust at port 8765. Through a tunnel only `/mcp` and `/agent/v1/` answer, and both need a key; the dashboard itself stays local.
 
+## Hours of work in one call
+
+| Tool | What it replaces |
+| :--- | :--- |
+| `auto_edit` | The whole first cut: removes dead air, fillers, restarts and repeated takes, frames the subject, hides jump cuts, evens exposure, adds captions, title and music, renders a preview |
+| `find_mistakes` | Listening through for "um", restarts and retakes |
+| `follow_subject` | Keyframing a crop so a wide shot works in a vertical frame |
+| `sync_sound` | Lining up a separate microphone recording by ear |
+| `beat_montage` | Choosing the liveliest moments and cutting them on the beat |
+| `make_version` | Rebuilding an edit as a Short, a square post or a wide video |
+
+Each result is made of ordinary edits, so the AI can inspect, adjust or undo it. Pauses where something happens on screen are kept and reported, never cut for silence alone.
+
 ## What the AI can do
 
 | Job | Tools and operations |
@@ -71,6 +84,9 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 
 ## Limits
 
+- `auto_edit` makes a clean first cut. It does not judge the story; the connected AI or a person still has to.
+- Removing fillers and retakes, and captions, need a transcript. Fillers and retakes also need word times.
+- `follow_subject` tracks movement and skin tones because no face model is installed. Check the frames; `set_focus_track` corrects it.
 - FFmpeg must be installed. Previews and CPU exports work without a GPU.
 - `transcribe_media` needs a Whisper model under `models/`. Without one, the AI supplies the transcript through `set_transcript`.
 - Remotion templates are not available to AIs yet; titles and captions are drawn by FFmpeg.
@@ -82,6 +98,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_document.py
 .venv\Scripts\python.exe scripts\agent_studio\test_render.py
 .venv\Scripts\python.exe scripts\agent_studio\test_api.py
+.venv\Scripts\python.exe scripts\agent_studio\test_smart.py
 ```
 
 They generate their own media, so they run on a clean clone.

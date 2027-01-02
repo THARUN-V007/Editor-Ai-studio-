@@ -15,13 +15,20 @@ from filelock import FileLock
 
 from . import document as D
 from . import media as M
+from . import smart
 from .render import Renderer, build_srt, profile, render_key
 
 PROJECT_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 MEDIA_ROOTS = ("raw", "input", "assets", "output")
 KEEP_PREVIEWS = 8
+FORMATS = {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080)}
 
 GUIDE = """HOW TO EDIT LIKE A GOOD HUMAN EDITOR
+Fast start: import_media, get a transcript with word times, then auto_edit. One call gives a complete first cut
+(mistakes and dead air removed, subject framed, exposure evened, captions, music). Then do what a machine cannot:
+judge the story, reorder, tighten, choose B-roll. Other time savers: find_mistakes, follow_subject, sync_sound,
+beat_montage, make_version. They all produce ordinary edits you can inspect, change and undo.
+
 You cannot watch video directly, so look and listen with the tools, and check your own work.
 
 1. LOOK. import_media, then analyze_media (pauses, shot changes, loudness, beats), get a transcript
@@ -578,6 +585,264 @@ class Studio:
                 doc, _, _ = D.apply_operations(doc, ops[k:k + 500])
             rev = self._commit(project_id, doc, "Imported the dashboard timeline", access.name)
         return {"revision": rev, "clips": len(doc["clips"]), "duration": D.duration(doc)}
+
+    # ------------------------------------------------------------ tools: hours of work in one call
+    def _cached(self, pid: str, m: dict[str, Any], what: str, make: Callable[[], Any]) -> Any:
+        path = self._dir(pid) / "analysis" / f"{m['sha256'][:16]}_{what}.json"
+        data = _read(path)
+        if data is None:
+            data = make()
+            _write(path, data)
+        return data
+
+    def _scan(self, pid: str, doc: dict[str, Any], mid: str, cancel: Any = None) -> dict[str, Any]:
+        m = doc["media"][mid]
+        return self._cached(pid, m, "scan1", lambda: smart.scan_picture(self.resolve(doc)(mid), m, cancel))
+
+    def _speech(self, pid: str, doc: dict[str, Any], mid: str, cancel: Any = None) -> list[list[float]]:
+        m = doc["media"][mid]
+        return self._cached(pid, m, "speech1", lambda: smart.find_speech(self.resolve(doc)(mid), cancel)) if m["has_audio"] else []
+
+    def _commit_over(self, pid: str, base: str | None, doc: dict[str, Any], summary: str, author: str) -> str:
+        with self._lock(pid):
+            now = self.load(pid)[0]
+            if now != base:
+                raise ToolError(f"Someone edited the project meanwhile (now {now}); nothing was overwritten. Run this again.")
+            return self._commit(pid, doc, summary, author)
+
+    def _preview_in_job(self, pid: str, doc: dict[str, Any], cancel: Any, progress: Any) -> str:
+        path = self._preview_path(pid, doc)
+        if not path.is_file():
+            self._render(doc, profile(doc, "preview"), path, cancel, progress)
+        return path.relative_to(self.root).as_posix()
+
+    def _follow_ops(self, pid: str, doc: dict[str, Any], clips: list[dict[str, Any]], cancel: Any = None) -> list[dict[str, Any]]:
+        """Focus tracks for clips that lose picture to cropping."""
+        ops = []
+        for c in clips:
+            m = doc["media"].get(c.get("media_id", ""))
+            if c["kind"] != "media" or abs(m["width"] / m["height"] - doc["output"]["width"] / doc["output"]["height"]) < 0.02:
+                continue
+            ops.append({"op": "set_focus_track", "clip_id": c["id"], "points": smart.subject_points(self._scan(pid, doc, c["media_id"], cancel), c["in"], c["out"])})
+        return ops
+
+    @tool("edit", "ONE-CALL FIRST CUT. From raw clips, in order: cuts dead air (but keeps pauses where something happens on screen), fillers, restarts and repeated takes (needs word-timed transcripts), keeps the subject framed, hides jump cuts, evens exposure, adds captions, title and ducked music, and renders a preview. One undo step. Reports what it cut and kept so you can review.",
+          _obj(["project_id", "media_ids"], project_id=PID, media_ids={"type": "array", "items": S, "minItems": 1, "maxItems": 50},
+               format=_d(S, "Output shape", enum=["keep", *FORMATS], default="keep"), pace=_d(S, "How tight the cutting is", enum=list(smart.PACES), default="normal"),
+               title=_d(S, "Opening title"), music_media_id=_d(S, "Imported music"), captions=_d(B, "Add captions where transcripts exist", default=True),
+               replace=_d(B, "Allow replacing the clips, titles and audio already on the timeline", default=False),
+               wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
+    def auto_edit(self, access, project_id, media_ids, format="keep", pace="normal", title=None, music_media_id=None, captions=True, replace=False, wait_seconds=45):
+        base, start = self.load(project_id)
+        for mid in media_ids:
+            D._media(start, mid, "video")
+        if music_media_id:
+            D._media(start, music_media_id, "audio", "video")
+        if start["clips"] and not replace:
+            raise ToolError("The timeline already has clips. Pass replace=true to start over (you can still undo).")
+
+        def work(cancel, progress):
+            doc = D.copy.deepcopy(start)
+            for k in ("clips", "overlays", "audio", "texts", "captions"):
+                doc[k] = []
+            ops: list[dict[str, Any]] = []
+            if format != "keep":
+                ops.append({"op": "set_output", "width": FORMATS[format][0], "height": FORMATS[format][1]})
+            report: dict[str, Any] = {"cut": [], "kept_pauses": [], "notes": []}
+            spoken = False
+            for k, mid in enumerate(media_ids):
+                progress(f"Watching clip {k + 1} of {len(media_ids)}", 40 * k / len(media_ids))
+                m, scan, speech = doc["media"][mid], self._scan(project_id, doc, mid, cancel), self._speech(project_id, doc, mid, cancel)
+                ops.append({"op": "add_clip", "media_id": mid})
+                found = []
+                if speech:
+                    pauses, kept = smart.dead_air(speech, scan, m["duration"], pace)
+                    found += [{"kind": "dead air", "start": a, "end": b} for a, b in pauses]
+                    report["kept_pauses"] += [{"media_id": mid, "start": a, "end": b} for a, b in kept]
+                else:
+                    report["notes"].append(f"No speech in {mid}; kept whole.")
+                segs = self._transcript(project_id, m)
+                spoken = spoken or bool(segs)
+                if segs:
+                    found += smart.find_mistakes(segs)
+                    if not any(s.get("words") for s in segs):
+                        report["notes"].append(f"The transcript of {mid} has no word times, so fillers and retakes were not looked for.")
+                elif speech:
+                    report["notes"].append(f"{mid} has speech but no transcript: no captions, and fillers and retakes were not looked for.")
+                locks = [(p["start"], p["end"]) for p in doc["protected"] if p["media_id"] == mid]
+                ranges = smart.merge([[f["start"], f["end"]] for f in found], locks)
+                if ranges and media_ids.index(mid) == k:
+                    ops.append({"op": "remove_source_ranges", "media_id": mid, "ranges": ranges})
+                    report["cut"] += [{"media_id": mid, **f} for f in found if any(a <= f["start"] and f["end"] <= b for a, b in ranges)]
+            doc, _, _ = D.apply_operations(doc, ops)
+            if not doc["clips"]:
+                raise ToolError("Nothing was left after cutting. Use a calmer pace.")
+
+            progress("Framing and matching", 45)
+            ops = self._follow_ops(project_id, doc, doc["clips"], cancel)
+            tracked = {o["clip_id"] for o in ops}
+            light = {}
+            for c in doc["clips"]:
+                light[c["id"]] = float(smart._slice(self._scan(project_id, doc, c["media_id"], cancel), "luma", c["in"], c["out"]).mean())
+            by_media: dict[str, list[float]] = {}
+            for c in doc["clips"]:
+                by_media.setdefault(c["media_id"], []).append(light[c["id"]])
+            # Match whole recordings, not pieces: correcting each piece would make one shot flicker.
+            means = {mid: sum(v) / len(v) for mid, v in by_media.items()}
+            goal = min(0.55, max(0.35, sorted(means.values())[len(means) // 2]))
+            tight = False
+            for prev, c in zip([None, *doc["clips"]], doc["clips"]):
+                ev = max(-0.7, min(0.7, 0.7 * smart.np.log2(goal / max(0.02, means[c["media_id"]]))))
+                ops.append({"op": "set_color", "clip_id": c["id"], "preset": "natural", **({"exposure": round(float(ev), 2)} if abs(ev) > 0.12 else {})})
+                tight = bool(prev and prev["media_id"] == c["media_id"] and not tight)
+                if tight:
+                    scan = self._scan(project_id, doc, c["media_id"], cancel)
+                    x = 0.5 if c["id"] in tracked else float(smart.np.median(smart._slice(scan, "x", c["in"], c["out"])))
+                    ops.append({"op": "set_zoom", "clip_id": c["id"], "keyframes": [{"t": 0, "scale": 1.12, "x": round(x, 3), "y": 0.42}]})
+            total = D.duration(doc)
+            tall = doc["output"]["height"] > doc["output"]["width"]
+            if title:
+                ops.append({"op": "add_text", "text": title, "start": 0, "end": round(max(0.2, min(total, max(2.5, len(title) / 12))), 2), "y": 0.18, "size": 0.045 if tall else 0.085})
+            if music_media_id:
+                ops.append({"op": "add_audio", "media_id": music_media_id, "role": "bgm"})
+            if captions and spoken:
+                ops += [{"op": "set_caption_style", "size": 0.034 if tall else 0.055, "y": 0.72 if tall else 0.84}, {"op": "generate_captions", "words_per_card": 3 if tall else 5}]
+            for k in range(0, len(ops), 500):
+                doc, _, _ = D.apply_operations(doc, ops[k:k + 500], transcript=lambda mid: self._transcript(project_id, doc["media"][mid]))
+            rev = self._commit_over(project_id, base, doc, f"Auto edit ({pace})", access.name)
+            preview = self._preview_in_job(project_id, doc, cancel, lambda m, p=None: progress(m, 50 + (p or 0) / 2))
+            raw = sum(doc["media"][mid]["duration"] for mid in media_ids)
+            return {"revision": rev, "duration": D.duration(doc), "raw_duration": round(raw, 2), "clips": len(doc["clips"]), "preview": preview, **report,
+                    "next": "Review with view_timeline_frames and check_edit, then refine the story with apply_edits."}
+        return self._job(project_id, "auto_edit", "Automatic first cut", str(base), work, wait_seconds)
+
+    @tool("read", "Find fillers (um, uh), restarted sentences and repeated takes in a word-timed transcript, with a ready remove_source_ranges operation. Delete from it anything that was deliberate.",
+          _obj(["project_id", "media_id"], project_id=PID, media_id=S))
+    def find_mistakes(self, access, project_id, media_id):
+        m, _ = self._media(project_id, media_id)
+        segs = self._transcript(project_id, m)
+        if not segs or not any(s.get("words") for s in segs):
+            raise ToolError("This needs a transcript with word times. Use transcribe_media, or set_transcript with 'words'.")
+        found = smart.find_mistakes(segs)
+        ranges = smart.merge([[f["start"], f["end"]] for f in found])
+        return {"mistakes": found, "operation": {"op": "remove_source_ranges", "media_id": media_id, "ranges": ranges} if ranges else None}
+
+    @tool("edit", "Reframe automatically: follow the subject so a wide shot works in a vertical or square frame. It tracks movement and skin tones, not identity, so check the frames; set_focus_track corrects it.",
+          _obj(["project_id"], project_id=PID, clip_id=_d(S, "A clip id, or all", default="all"), wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
+    def follow_subject(self, access, project_id, clip_id="all", wait_seconds=45):
+        base, doc = self.load(project_id)
+        clips = D._targets(doc, clip_id)
+
+        def work(cancel, progress):
+            progress("Following the subject", None)
+            ops = self._follow_ops(project_id, doc, clips, cancel)
+            if not ops:
+                return {"revision": base, "note": "No clip is being cropped, so there is nothing to reframe."}
+            new = doc
+            for k in range(0, len(ops), 500):
+                new = D.apply_operations(new, ops[k:k + 500])[0]
+            return {"revision": self._commit_over(project_id, base, new, "Followed the subject", access.name), "clips": len(ops)}
+        return self._job(project_id, "reframe", "Follow the subject", f"{base}:{clip_id}", work, wait_seconds)
+
+    @tool("edit", "Line up a separate recording (lapel mic, field recorder) with camera footage by listening to both, and use it as that footage's sound. Stays in sync through later cuts.",
+          _obj(["project_id", "camera_media_id", "sound_media_id"], project_id=PID, camera_media_id=S, sound_media_id=S,
+               wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
+    def sync_sound(self, access, project_id, camera_media_id, sound_media_id, wait_seconds=45):
+        base, doc = self.load(project_id)
+        for mid in (camera_media_id, sound_media_id):
+            if not D._media(doc, mid, "video", "audio")["has_audio"]:
+                raise ToolError(f"'{mid}' has no sound to match.")
+        clips = [c for c in doc["clips"] if c.get("media_id") == camera_media_id and c["kind"] == "media"]
+
+        def work(cancel, progress):
+            progress("Matching the recordings", None)
+            find = self.resolve(doc)
+            res = smart.find_sync(find(camera_media_id), find(sound_media_id), cancel)
+            if res["confidence"] < 0.25:
+                raise ToolError(f"No reliable match (confidence {res['confidence']}). Nothing was changed. Are these the same event?")
+            if not clips:
+                return {**res, "note": "That footage is not on the timeline yet. After adding it, use replace_clip_audio with this offset."}
+            new = doc
+            for k in range(0, len(clips), 500):
+                new = D.apply_operations(new, [{"op": "replace_clip_audio", "clip_id": c["id"], "media_id": sound_media_id, "offset": res["offset"]} for c in clips[k:k + 500]])[0]
+            return {**res, "clips": len(clips), "revision": self._commit_over(project_id, base, new, "Synced separate sound", access.name)}
+        return self._job(project_id, "sync", "Sync sound", f"{base}:{camera_media_id}:{sound_media_id}", work, wait_seconds)
+
+    @tool("edit", "Build a montage cut to the music: the liveliest moment of each clip, changing exactly on the beat. Needs an empty timeline, or replace=true.",
+          _obj(["project_id", "media_ids", "music_media_id"], project_id=PID, media_ids={"type": "array", "items": S, "minItems": 1, "maxItems": 100}, music_media_id=S,
+               beats_per_shot=_d(I, "Beats each shot lasts", default=4, minimum=1, maximum=32), replace=_d(B, "Allow replacing the current timeline", default=False),
+               wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
+    def beat_montage(self, access, project_id, media_ids, music_media_id, beats_per_shot=4, replace=False, wait_seconds=45):
+        base, start = self.load(project_id)
+        for mid in media_ids:
+            D._media(start, mid, "video", "image")
+        music = D._media(start, music_media_id, "audio")
+        if start["clips"] and not replace:
+            raise ToolError("The timeline already has clips. Pass replace=true to start over (you can still undo).")
+
+        def work(cancel, progress):
+            doc = D.copy.deepcopy(start)
+            for k in ("clips", "overlays", "audio", "texts", "captions"):
+                doc[k] = []
+            progress("Finding the beat", 5)
+            path = self.resolve(doc)(music_media_id)
+            heard = self._cached(project_id, music, "beats1", lambda: M.analyze(path, music, silence_db=-50, min_silence=1, cancel=cancel))
+            beats = heard["beats"]
+            if len(beats) < beats_per_shot + 1:
+                raise ToolError("No steady beat was found in this music. Place the cuts yourself with add_clip.")
+            marks = beats[::beats_per_shot]
+            # Music starts on the first beat, so cut k falls at marks[k] - marks[0]; snapping to frames must not add up.
+            fps = float(D.fps_fraction(doc["output"]["fps"]))
+            cuts = [round((t - marks[0]) * fps) / fps for t in marks]
+            ops, used = [], 0
+            for k, mid in enumerate(media_ids):
+                if k + 1 >= len(cuts):
+                    break
+                progress("Choosing moments", 10 + 35 * k / len(media_ids))
+                m, need = doc["media"][mid], cuts[k + 1] - cuts[k]
+                if m["kind"] == "image":
+                    ops.append({"op": "add_clip", "media_id": mid, "duration": need})
+                elif m["duration"] < need:  # too short: slow it down just enough to reach the beat
+                    ops.append({"op": "add_clip", "media_id": mid, "speed": max(0.1, m["duration"] / need)})
+                else:
+                    a = smart.best_moment(self._scan(project_id, doc, mid, cancel), m["duration"], need)
+                    a = min(a, m["duration"] - need)
+                    ops.append({"op": "add_clip", "media_id": mid, "in": a, "out": a + need})
+                used += 1
+            ops += [{"op": "set_clip", "clip_id": "all", "muted": True},
+                    {"op": "add_audio", "media_id": music_media_id, "role": "bgm", "in": marks[0], "volume_db": 0, "duck": False, "loop": False, "fade_in": 0, "fade_out": 1}]
+            doc, _, _ = D.apply_operations(doc, ops)
+            doc = D.apply_operations(doc, f)[0] if (f := self._follow_ops(project_id, doc, doc["clips"], cancel)) else doc
+            rev = self._commit_over(project_id, base, doc, "Beat montage", access.name)
+            preview = self._preview_in_job(project_id, doc, cancel, lambda m, p=None: progress(m, 50 + (p or 0) / 2))
+            out = {"revision": rev, "duration": D.duration(doc), "tempo_bpm": heard["tempo_bpm"], "shots": used, "preview": preview}
+            return out if used == len(media_ids) else {**out, "note": f"The music ended first; {len(media_ids) - used} clips were not used."}
+        return self._job(project_id, "montage", "Beat montage", str(base), work, wait_seconds)
+
+    @tool("edit", "Make another version of a finished edit, e.g. a vertical Short from a wide video: copies the project, changes the shape, follows the subject and resizes text. The original is untouched.",
+          _obj(["project_id", "new_project_id", "format"], project_id=PID, new_project_id=_d(S, "Id for the copy"), format=_d(S, "Shape", enum=list(FORMATS)),
+               wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
+    def make_version(self, access, project_id, new_project_id, format, wait_seconds=45):
+        if not PROJECT_RE.match(new_project_id) or (access.projects is not None and new_project_id not in access.projects):
+            raise ToolError("new_project_id is not valid for this API key.")
+        _, doc = self.load(project_id)
+        if not doc["clips"]:
+            raise ToolError("The timeline is empty.")
+        w, h = FORMATS[format]
+        old = doc["output"]
+        self.create_project(access, new_project_id, width=w, height=h, fps=old["fps"])
+        shrink = min(1.0, ((w / h) / (old["width"] / old["height"])) ** 0.5)
+        doc = D.apply_operations(doc, [{"op": "set_output", "width": w, "height": h}])[0]
+        for t in [*doc["texts"], doc["caption_style"]]:
+            t["size"] = round(max(0.01, t["size"] * shrink), 4)
+        for m in doc["media"].values():  # transcripts belong to the footage, so they come along
+            src = self._dir(project_id) / "transcripts" / f"{m['sha256'][:16]}.json"
+            if src.is_file():
+                _write(self._dir(new_project_id) / "transcripts" / src.name, _read(src))
+        with self._lock(new_project_id):
+            self._commit(new_project_id, doc, f"{format} version of {project_id}", access.name)
+        res = self.follow_subject(access, new_project_id, wait_seconds=wait_seconds)
+        return {"project_id": new_project_id, "width": w, "height": h, **res}
 
     # ------------------------------------------------------------ tools: rendering
     def _preview_path(self, pid: str, doc: dict[str, Any]) -> Path:
