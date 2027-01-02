@@ -28,7 +28,7 @@ curl -T clip.mp4 http://127.0.0.1:8765/agent/v1/projects/demo/upload/clip.mp4 -H
 
 ### Few tokens by default
 
-An AI pays for every word it reads, so over MCP it first gets only the 23 everyday tools, about a quarter of the text of the full list. `find_tools("make music")` shows any other tool and `use_tool` runs it; calling one directly by name also works. To list everything from the start, add `--tools all` to `agent_mcp.py`, or `?tools=all` to the `/mcp` address.
+An AI pays for every word it reads, so over MCP it first gets only the 27 everyday tools, about a quarter of the text of the full list. `find_tools("make music")` shows any other tool and `use_tool` runs it; calling one directly by name also works. To list everything from the start, add `--tools all` to `agent_mcp.py`, or `?tools=all` to the `/mcp` address.
 
 Answers are short too: `get_timeline` takes `only`, `start` and `end`, long caption lists and word times come only when asked for, sheets with many frames use smaller frames, and `view_library` shows all material in one picture.
 
@@ -59,13 +59,27 @@ Create keys in the **AI Access** tab or with `python scripts/agent_keys.py creat
 | `multicam_edit` | Lining up cameras by sound and cutting to whoever is speaking |
 | `match_color` | Making shots from different cameras look alike |
 | `make_version` | Rebuilding an edit as a Short, a square post or a wide video |
-
-| `apply_style` | Giving the whole edit one look: colour, camera moves, transitions, captions, music and sound effects, in 10 styles. `none` takes it off again |
+| `apply_style` | Giving the whole edit one look: colour, camera moves, transitions, captions, music and sound effects, in 12 styles. `none` takes it off again |
 | `sync_to_beat` | Nudging cuts onto the music's beats, and pulses, flashes or shakes on them |
 | `make_shorts` | Finding passages that stand alone and turning the chosen ones into reframed, captioned Shorts |
 | `track_object` | Keyframing by hand: pins a title or picture to something that moves, or covers a face or number plate |
 
 Each result is made of ordinary edits, so the AI can inspect, adjust or undo it. Pauses where something happens on screen are kept and reported, never cut for silence alone.
+
+## Directing: references, plans and self-review
+
+| Tool | What it does |
+| :--- | :--- |
+| `study_reference` | Measures how a finished video you like is edited: cuts per minute and how that changes, punch-ins, how often a new picture comes, colours, caption place and size, music, tempo, hits on cuts. Saved under a name for every project |
+| `match_reference` | Puts that style on your film in one undo step: colours, punch-ins at sentence starts, captions, newly composed music, sound hits. It lists what it leaves to the AI, such as where a picture is missing |
+| `plan_video` | How an experienced editor lays out 11 kinds of videos: Tamil vlog, Tamil comedy, Tamil story, mass intro, explainer, tech review, food, top list, podcast clip, Short, cinematic travel |
+| `review_edit` | Judges the cut against a kind of video or a learned style: opening, still stretches, pace, music, captions, ending, each with a time and a remedy. `check_edit` looks for faults, this looks for boredom |
+| `make_visualizer` | Bars, a wave or a ring that moves with a voice or music |
+| `add_progress_bar`, `import_captions` | The bar that fills as the film runs; captions from an SRT or WebVTT file |
+
+A reference must be a video file you add to the project; nothing is downloaded from YouTube. Only numbers are kept, in the git-ignored `assets/reference_styles/`. Use it to learn a craft, not to copy someone's pictures, words or music.
+
+For Tamil: caption looks `tamil` and `tamil_boxed`, styles `mass` and `troll`, and the music mood `kuthu`.
 
 ## Making what is not in the footage
 
@@ -132,10 +146,10 @@ GIF, moving WebP and SVG files can be imported; they become see-through films or
 | See and hear | `view_media_frames`, `analyze_media` (pauses, shot changes, loudness, beats), `transcribe_media`, `set_transcript` |
 | Cut | `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `remove_range`, `remove_source_ranges`, `suggest_pause_cuts` |
 | Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 58 transitions, colour grade and LUTs, colour wheels, curves, skin and hue isolation, 35 creative effects (`add_fx`), regions hidden by blur, pixels or black that stay on what they hide in every shape, and small still marks erased |
-| Precise trims | `roll_edit`, `slip_clip`, `slide_clip`, `split_edit` (J and L cuts), `rate_stretch`, `overwrite`, `speed_ramp`, `close_gaps`, `push_items` |
-| Layers | B-roll, picture-in-picture, logos, green screen, shapes, masks, 23 blend modes, corner pin, crop, keyframes, motion presets, titles by letter, word or line |
+| Precise trims | `roll_edit`, `slip_clip`, `slide_clip`, `split_edit` (J and L cuts), `rate_stretch`, `overwrite`, `speed_ramp`, `close_gaps`, `push_items`, `duplicate` |
+| Layers | adjustment layers (`add_adjustment`: colour and effects across cuts), `copy_look` to paste attributes, B-roll, picture-in-picture, logos, green screen, shapes, masks, 23 blend modes, corner pin, crop, keyframes, motion presets, titles by letter, word or line |
 | Sound | voice clean-up, looping music that dips under speech, sound effects, voice-over (recorded, or spoken by Windows), volume keyframes, EQ, compression, pitch, bus faders, room tone, loudness target |
-| Captions | word-by-word highlight in 8 looks, built from the transcript to match the current cut, plus `.srt` on export |
+| Captions | word-by-word highlight in 10 looks, built from the transcript to match the current cut, plus `.srt` on export |
 | Check | `render_preview`, `view_timeline_frames`, `view_scopes`, `find_moments`, `compare_revisions`, `check_edit` (with story notes) |
 | Keep promises | `lock` a track or a time range, `dry_run`, markers for setups and payoffs |
 | Manage media | bins, tags, licences, `search_media`, `make_proxies`, `relink_media`, `nest_project` |
@@ -150,8 +164,11 @@ To watch the results yourself, open the **AI Access** tab: **AI edits** lists ev
 
 The **Studio** tab is a timeline editor for the same projects. You and an AI see one timeline, one history and the same rules, and an AI's edits appear while you watch.
 
-- Left: footage, script, things to create (styles, music, sounds, graphics, online search, jokes, titles, backgrounds, Shorts, thumbnails, shapes, voice-over), history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
-- Keys: `Space` play, `J K L`, arrows step, `S` split, `Q` / `W` trim to the playhead, `V R Y U` select, roll, slip, slide, `Delete` ripple, `Shift+Delete` leave a gap, `M` marker, `T` title, `N` snap, `I` / `O` in the source monitor, `+ - \` zoom, `Ctrl+Z`.
+- Left: footage, script, things to create (learning from a video, styles, music, sounds, graphics, online search, jokes, titles, backgrounds, Shorts, thumbnails, shapes, voice-over), history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
+- Keys: `Space` play, `J K L`, arrows step, `S` split, `Q` / `W` trim to the playhead, `V R Y U` select, roll, slip, slide, `Delete` ripple, `Shift+Delete` leave a gap, `M` marker, `T` title, `N` snap, `I` / `O` in the source monitor, `+ - \` zoom, `Ctrl+Z`, `A` adjustment layer, `Ctrl+C` / `Ctrl+V` copy and paste, `Ctrl+Shift+V` paste only the look, `Ctrl+D` duplicate. `?` shows them all.
+- `Ctrl+K` finds any command, effect, transition, sound or style by name. Right-click the timeline for what fits there. `Shift`-click selects several things to move, delete or give one look.
+- Drag files from your computer onto the timeline or the footage list.
+- **Check** has two buttons: whether the cut is boring, and whether anything is broken.
 - **Lock** on a track also stops AIs: only you can open a lock you made.
 
 ## How it works
@@ -184,6 +201,8 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 - `remove_background` on a picture works by colour and outline, not by understanding it. It needs one whole subject with a box round it; hair and busy backgrounds come out rough.
 - Found media is matched by its title. `gather_media` says when a title does not mention what was asked for; the AI should look at it.
 - Online libraries sometimes refuse or time out; `find_media` says which. Licences are as the libraries state them, so check anything important. Pexels can be searched but not downloaded from.
+- `study_reference` measures; it does not understand a video. It looks at the first 15 minutes, can miss very soft cuts, and finds captions only when they are bright, outlined and centred. Humour, framing and graphics are for the connected AI to see in the sheet it returns.
+- Nirmala UI, which ships with Windows, draws the Tamil captions. Elsewhere another Tamil font must be installed.
 - `suggest_gags` matches words and pauses. It does not understand humour; the connected AI has to.
 
 ## Tests
@@ -199,6 +218,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_make.py
 .venv\Scripts\python.exe scripts\agent_studio\test_code.py
 .venv\Scripts\python.exe scripts\agent_studio\test_edit.py
+.venv\Scripts\python.exe scripts\agent_studio\test_ref.py
 ```
 
 They generate their own media, so they run on a clean clone.

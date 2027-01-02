@@ -492,7 +492,7 @@ class Renderer:
     # ---- previews are put together from stretches, so a small edit redoes only the stretch it touches
     def _pieces(self) -> list[tuple[int, int]]:
         """Row ranges that start at a hard cut which no overlay, title or caption spans."""
-        held = [(i["start"], i["start"] + i["duration"]) for i in self.doc["overlays"]] + [(i["start"], i["end"]) for i in [*self.doc["texts"], *self.doc["captions"]]]
+        held = [(i["start"], i["start"] + i["duration"]) for i in self.doc["overlays"]] + [(i["start"], i["end"]) for i in [*self.doc["texts"], *self.doc["captions"], *self.doc.get("adjustments", [])]]
         out, first, half = [], 0, 0.5 / float(self.fps)
         for i, row in enumerate(self.rows):
             t = float(row["start_frame"] / self.fps)
@@ -515,10 +515,10 @@ class Renderer:
                         it["words"] = [{**w, "start": round(w["start"] - begin, 6), "end": round(w["end"] - begin, 6)} for w in it["words"]]
                     out.append(it)
             return out
-        part = {**self.doc, "clips": [r["clip"] for r in self.rows[a:b]], "audio": [], "hidden": [], "overlays": near(self.doc["overlays"]), "texts": near(self.doc["texts"]), "captions": near(self.doc["captions"])}
+        part = {**self.doc, "clips": [r["clip"] for r in self.rows[a:b]], "audio": [], "hidden": [], "overlays": near(self.doc["overlays"]), "texts": near(self.doc["texts"]), "captions": near(self.doc["captions"]), "adjustments": near(self.doc.get("adjustments", []))}
         names = lambda items: [{k: v for k, v in i.items() if k not in ("id", "origin", "styled")} for i in items]  # noqa: E731
         shas = [self.doc["media"][m]["sha256"] for o in part["overlays"] for m in (o["media_id"], (o.get("color") or {}).get("lut_media_id")) if m]
-        key = _digest([RENDERER_VERSION, "piece", [s.name for s in segs[a:b]], [r["clip"].get("transition") for r in self.rows[a:b]], *(names(part[k]) for k in ("overlays", "texts", "captions")),
+        key = _digest([RENDERER_VERSION, "piece", [s.name for s in segs[a:b]], [r["clip"].get("transition") for r in self.rows[a:b]], *(names(part[k]) for k in ("overlays", "texts", "captions")), *([names(part["adjustments"])] if part["adjustments"] else []),
                        self.doc["caption_style"], self.doc["output"], shas, self.prof])
         out = self.cache / f"{key}.mp4"
         if out.is_file():
@@ -810,6 +810,19 @@ class Renderer:
                 graph.append(f"[{label}][o{index}]overlay={pos}:{when}[c{index}]")
             label = f"c{index}"
             index += used
+        for k, q in enumerate(self.doc.get("adjustments", [])):
+            if q["start"] >= self.total:
+                continue
+            lut = None
+            if (q["color"] or {}).get("lut_media_id"):
+                lut = f"layer{k}.cube"
+                shutil.copyfile(self.resolve(q["color"]["lut_media_id"]), work / lut)
+            chain = [*_color_filters(q["color"] or {}, lut), *effects.build(q["fx"], self.W, self.H, float(self.fps), work, f"layer{k}_")] or ["null"]
+            length = q["end"] - q["start"]
+            soft = min(q.get("fade") or 0, length / 2)
+            fade = f",format=yuva420p,fade=t=in:st={n(q['start'])}:d={n(soft)}:alpha=1,fade=t=out:st={n(q['end'] - soft)}:d={n(soft)}:alpha=1" if soft else ",format=yuv420p"
+            graph.append(f"[{label}]split[la{k}][lb{k}];[lb{k}]{','.join(chain)}{fade}[lc{k}];[la{k}][lc{k}]overlay=0:0:enable='between(t,{n(q['start'])},{n(q['end'] - 0.5 / float(self.fps))})'[layer{k}]")
+            label = f"layer{k}"
         last = f"trim=end_frame={self.frames},format=yuv420p"
         if self.doc["texts"] or self.doc["captions"]:
             (work / "titles.ass").write_text(build_ass(self.doc), encoding="utf-8")

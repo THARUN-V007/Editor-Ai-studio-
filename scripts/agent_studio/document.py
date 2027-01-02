@@ -50,6 +50,8 @@ CAPTION_PRESETS: dict[str, dict[str, Any]] = {
     "minimal": {"font": "Segoe UI", "size": 0.04, "highlight": "#FFFFFF", "stroke_width": 0.002, "animation": "fade"},
     "neon": {"font": "Segoe UI Black", "size": 0.06, "color": "#E8FBFF", "highlight": "#FF4FD8", "stroke": "#14106B", "stroke_width": 0.006},
     "elegant": {"font": "Georgia", "size": 0.048, "color": "#FFF8EA", "highlight": "#E9C46A", "stroke_width": 0.002, "animation": "fade"},
+    "tamil": {"font": "Nirmala UI Bold", "size": 0.058, "highlight": "#FFE600", "stroke_width": 0.007},
+    "tamil_boxed": {"font": "Nirmala UI Bold", "size": 0.05, "box": True, "highlight": "#FFB020", "animation": "fade"},
     "typewriter": {"font": "Consolas", "size": 0.045, "box": True, "highlight": "#7CFFB2", "animation": "none"},
 }
 COLOR_PRESETS: dict[str, dict[str, float]] = {
@@ -253,7 +255,7 @@ def new_document(width: int = 1920, height: int = 1080, fps: float = 30) -> dict
         "output": {"width": width, "height": height, "fps": fps, "background": "#000000"},
         "master": {"target_lufs": -14.0, "duck_db": 12.0},
         "media": {}, "clips": [], "overlays": [], "audio": [], "texts": [], "captions": [],
-        "caption_style": dict(DEFAULT_CAPTION_STYLE), "protected": [], "markers": [], "locks": [],
+        "caption_style": dict(DEFAULT_CAPTION_STYLE), "protected": [], "markers": [], "locks": [], "adjustments": [],
     }
 
 
@@ -261,6 +263,7 @@ def upgrade(doc: dict[str, Any]) -> dict[str, Any]:
     """Give edits saved by earlier versions the parts added since."""
     doc.setdefault("markers", [])
     doc.setdefault("locks", [])
+    doc.setdefault("adjustments", [])
     return doc
 
 
@@ -742,11 +745,11 @@ def _op_add_text(doc, p, ctx):
 
 
 def _find_item(doc, item_id):
-    for track in ("overlays", "audio", "texts", "captions", "markers"):
+    for track in ("overlays", "audio", "texts", "captions", "markers", "adjustments"):
         for i, it in enumerate(doc[track]):
             if it["id"] == item_id:
                 return track, i, it
-    raise EditError(f"No overlay, audio, text, caption or marker '{item_id}'.")
+    raise EditError(f"No overlay, audio, text, caption, marker or adjustment '{item_id}'.")
 
 
 def _op_update_item(doc, p, ctx):
@@ -757,7 +760,7 @@ def _op_update_item(doc, p, ctx):
         raise EditError("update_item: this item is animated. Change its keyframes with set_keyframes, or clear them with [].")
     if bad:
         raise EditError(f"update_item: {track} items have no {bad}. Fields: {sorted(k for k in it if k != 'id')}.")
-    if track in ("texts", "captions") and "start" in changes and "end" not in changes:
+    if track in ("texts", "captions", "adjustments") and "start" in changes and "end" not in changes:
         changes["end"] = _r(it["end"] + changes["start"] - it["start"])
     it.update(changes)
     if it.get("end") is not None and it["end"] <= it["start"]:
@@ -915,7 +918,7 @@ def _resolve(rows: list[dict[str, Any]], anchor: tuple[str, float]) -> tuple[flo
 
 def _reattach(doc: dict[str, Any], before: list[dict[str, Any]], warnings: list[str]) -> None:
     after = layout(doc)
-    for track in ("overlays", "audio", "texts", "captions", "markers"):
+    for track in ("overlays", "audio", "texts", "captions", "markers", "adjustments"):
         kept = []
         for it in doc[track]:
             if it.get("role") in ("bgm", "room_tone"):

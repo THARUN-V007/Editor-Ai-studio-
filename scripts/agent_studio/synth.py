@@ -267,12 +267,14 @@ MOODS: dict[str, dict[str, Any]] = {
     "sad": {"about": "sparse piano, for loss and reflection", "bpm": 64, "scale": MINOR, "root": 45, "chords": (0, 5, 3, 4), "drums": None, "bed": "piano", "lead": "piano", "swing": 0},
     "hiphop": {"about": "heavy beat, for street and fashion", "bpm": 88, "scale": MINOR, "root": 43, "chords": (0, 0, 5, 6), "drums": "trap", "bed": "keys", "lead": "bell", "swing": 0.08},
     "synthwave": {"about": "eighties drive, for tech and night scenes", "bpm": 108, "scale": MINOR, "root": 45, "chords": (0, 5, 2, 6), "drums": "four", "bed": "arp", "lead": "brass", "swing": 0},
+    "kuthu": {"about": "fast Tamil street beat with thavil-like drums, for hero entries, dance and festivals", "bpm": 150, "scale": MINOR, "root": 45, "chords": (0, 0, 5, 6), "drums": "kuthu", "bed": "pluck", "lead": "brass", "swing": 0},
 }
 # sixteen steps to a bar: kick, snare, hat
 DRUMS = {
     "four": ("x...x...x...x...", "....x.......x...", "..x...x...x...x."), "soft": ("x.......x.x.....", "....x.......x...", "x.x.x.x.x.x.x.x."),
     "clap": ("x...x...x...x...", "....x.......x..x", "..x...x...x...x."), "lazy": ("x......x..x.....", "....x.......x...", "x.x.x.x.x.x.x.xx"),
     "epic": ("x.....x.x.....x.", "........x.......", "................"), "pulse": ("x...............", "................", "x.x.x.x.x.x.x.x."),
+    "kuthu": ("x..x..x.x..x..x.", "..x..x....x..x.x", "x.xxx.xxx.xxx.xx"),
     "trap": ("x......x..x.....", "........x.......", "x.x.xxx.x.x.x.xx"),
 }
 
@@ -314,6 +316,8 @@ def _drum(kind: str) -> np.ndarray:
         return np.tanh(1.6 * _sweep(150, 46, 0.35, 0.35) * _decay(0.35, 0.09))
     if kind == "taiko":
         return _peak(np.tanh(2 * _sweep(130, 52, 1.1, 0.3) * _decay(1.1, 0.2)) + 0.3 * np.pad(_band(0.2, lambda q: 700 - 400 * q, 0.9) * _decay(0.2, 0.03), (0, len(_t(1.1)) - len(_t(0.2)))))
+    if kind == "thavil":  # a tight skin: a short bend down and a slap
+        return _peak(_sweep(420, 210, 0.2, 0.3) * _decay(0.2, 0.05) + 0.45 * _band(0.2, lambda q: np.full_like(q, 1900), 1.1) * _decay(0.2, 0.018))
     if kind == "snare":
         return _peak(_band(0.24, lambda q: np.full_like(q, 2800), 1.3) * _decay(0.24, 0.045) + 0.5 * _sweep(230, 170, 0.24) * _decay(0.24, 0.03))
     return _band(0.07, lambda q: np.full_like(q, 9500), 0.5) * _decay(0.07, 0.012)
@@ -389,7 +393,7 @@ def make_song(mood: str, seconds: float, bpm: float | None = None, energy: float
                 if kick[s] == "x":
                     _put(tracks["drums"], _drum(big), at + s * step, 0.9)
                 if snare[s] == "x" and full > 0.6:
-                    _put(tracks["drums"], _drum("taiko" if big == "taiko" else "snare"), at + s * step + late, 0.55)
+                    _put(tracks["drums"], _drum("taiko" if big == "taiko" else "thavil" if m["drums"] == "kuthu" else "snare"), at + s * step + late, 0.55)
                 if hat[s] == "x" and energy > 0.25:
                     _put(tracks["drums"], _drum("hat"), at + s * step + late, 0.16 * (1 if s % 4 == 0 else 0.6))
             following = level(k + 1)[0] if k + 1 < bars else "end"

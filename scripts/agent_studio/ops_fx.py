@@ -28,6 +28,12 @@ SPECS: dict[str, dict[str, Any]] = {
                    "params": {"start": (NUM, REQ, 0, 86400), "end": (NUM, REQ, 0, 86400), "at": (NUM, None, 0, 86400), "times": (NUM, 1, 1, 24), "speed": (NUM, 1, 0.1, 16), "reverse": (BOOL, False), "muted": (BOOL, False)}},
     "swap_media": {"doc": "Show other media in place of media_id, everywhere or only on item_id, keeping place, timing, colours and effects. Both must be the same kind and, unless pictures, equally long. edit_media with replace=true does this for you.",
                    "params": {"media_id": (STR, REQ), "new_media_id": (STR, REQ), "item_id": (STR, None)}},
+    "add_adjustment": {"doc": "ADJUSTMENT LAYER: colour and effects over everything in a stretch of the film, across cuts and overlays (titles and captions stay as they are). color takes the settings of set_color, e.g. {preset, exposure, contrast, saturation, temperature, shadows, highlights}; fx is a list of {name, amount, ...} as in add_fx. fade: seconds to come and go. Move or retime it with update_item.",
+                       "params": {"start": (NUM, REQ, 0, 86400), "end": (NUM, REQ, 0, 86400), "color": ("object", None), "fx": (LIST, None), "fade": (NUM, 0, 0, 10), "label": (STR, "")}},
+    "duplicate": {"doc": "Copy one clip, overlay, title, sound or adjustment layer with everything on it. A clip's copy comes right after it, or at the cut nearest to `start`; anything else is placed at `start`, or right after itself.",
+                  "params": {"item_id": (STR, REQ), "start": (NUM, None, 0, 86400)}},
+    "copy_look": {"doc": "PASTE ATTRIBUTES: give other clips or overlays the look of from_id. to: a list of ids, or [\"all\"] for every clip. what: any of color, fx, zoom, speed, volume, fit. Hidden regions are never copied or removed.",
+                  "params": {"from_id": (STR, REQ), "to": (LIST, REQ), "what": (LIST, None)}},
     "animate_item": {"doc": "Ready-made movement for an overlay or title, written as keyframes you can refine with set_keyframes. enter/leave: how it comes and goes; loop: what it does in between. amount 0-1 is how strong the loop is.",
                      "params": {"item_id": (STR, REQ), "enter": (STR, "none", ENTER), "leave": (STR, "none", ENTER), "loop": (STR, "none", LOOPS), "seconds": (NUM, 0.5, 0.1, 5), "amount": (NUM, 0.5, 0.05, 1)}},
     "set_overlay_shape": {"doc": "Crop an overlay (share cut off each side, 0-0.9) or pin its corners: corners [[x,y]*4] top-left, top-right, bottom-right, bottom-left, 0-1 inside its own box, e.g. to fit a phone or billboard. [] unpins.",
@@ -40,7 +46,7 @@ SPECS: dict[str, dict[str, Any]] = {
                    "params": {"track": (STR, REQ, ("overlays", "audio", "texts", "captions", "markers")), "start": (NUM, REQ, 0, 86400), "delta": (NUM, REQ, -86400, 86400)}},
     "show_track": {"doc": "Hide or show a whole track in previews and exports without deleting anything.", "params": {"track": (STR, REQ, HIDEABLE), "visible": (BOOL, REQ)}},
 }
-MOVES_FOOTAGE = {"rate_stretch", "close_gaps", "copy_range"}
+MOVES_FOOTAGE = {"copy_look", "duplicate", "rate_stretch", "close_gaps", "copy_range"}
 
 
 def _holders(doc: dict[str, Any], target: str) -> list[dict[str, Any]]:
@@ -112,6 +118,96 @@ def copy_range(doc, p, ctx):
     doc["clips"][k:k] = made
     D.layout(doc)
     return {"clip_ids": [c["id"] for c in made]}
+
+
+def add_adjustment(doc, p, ctx):
+    total = D.duration(doc)
+    if not p["start"] < p["end"] or p["start"] >= total:
+        raise EditError("add_adjustment: end must be after start, and it must begin inside the video.")
+    if not p["color"] and not p["fx"]:
+        raise EditError("add_adjustment: give color, fx or both.")
+    if len(doc["adjustments"]) >= 60:
+        raise EditError("add_adjustment: at most 60 layers.")
+    # Checked by the same rules as on a clip, on a stand-in that is thrown away.
+    stand = {**D.new_document(), "media": doc["media"]}
+    D._HANDLERS["add_solid"](stand, D.check_params({"op": "add_solid", "duration": 10})[1], ctx)
+    probe = stand["clips"][0]
+    if p["color"]:
+        D._HANDLERS["set_color"](stand, D.check_params({**p["color"], "op": "set_color", "clip_id": probe["id"]})[1], ctx)
+    for f in p["fx"] or []:
+        if not isinstance(f, dict):
+            raise EditError("add_adjustment: each fx is an object such as {\"name\": \"glow\", \"amount\": 0.4}.")
+        if {"start", "end"} & f.keys():
+            raise EditError("add_adjustment: effects last as long as the layer. Add another layer for other times.")
+        add_fx(stand, D.check_params({**f, "op": "add_fx", "target_id": probe["id"]})[1], ctx)
+    item = {"id": D._id("adj"), "start": p["start"], "end": min(p["end"], total), "fade": p["fade"], "label": p["label"][:80], "color": probe.get("color") or {}, "fx": probe.get("fx") or []}
+    doc["adjustments"].append(item)
+    return {"item_id": item["id"]}
+
+
+def duplicate(doc, p, ctx):
+    total = D.duration(doc)
+    for k, c in enumerate(doc["clips"]):
+        if c["id"] == p["item_id"]:
+            new = {**copy.deepcopy(c), "id": D._id("clip"), "transition": None}
+            new["origin"] = new["id"]  # its own footage, so what lies over the first does not jump between the two
+            rows = D.layout(doc)
+            at = k + 1 if p["start"] is None else min(range(len(rows) + 1), key=lambda j: abs((rows[j]["start"] if j < len(rows) else total) - p["start"]))
+            doc["clips"].insert(at, new)
+            D.layout(doc)
+            return {"clip_id": new["id"]}
+    for track, short in (("overlays", "ov"), ("texts", "txt"), ("audio", "aud"), ("adjustments", "adj")):
+        item = next((i for i in doc[track] if i["id"] == p["item_id"]), None)
+        if item is None:
+            continue
+        new = {**copy.deepcopy(item), "id": D._id(short)}
+        end = item["start"] + item["duration"] if track == "overlays" else item.get("end") or min(total, item["start"] + doc["media"][item["media_id"]]["duration"] - (item.get("in") or 0))
+        new["start"] = p["start"] if p["start"] is not None else end
+        if new["start"] >= total:
+            raise EditError("duplicate: the copy would begin after the end of the video. Give a start inside it.")
+        if item.get("end") is not None:
+            new["end"] = D._r(new["start"] + item["end"] - item["start"])
+        doc[track].append(new)
+        return {"item_id": new["id"]}
+    raise EditError(f"duplicate: no clip or item '{p['item_id']}'.")
+
+
+LOOK_PARTS = {"color": ("color",), "fx": ("fx",), "zoom": ("zoom",), "speed": ("speed",), "volume": ("volume_db", "muted", "shape"), "fit": ("fit", "focus_x", "focus_y")}
+
+
+def copy_look(doc, p, ctx):
+    what = p["what"] or ["color", "fx"]
+    if bad := [w for w in what if w not in LOOK_PARTS]:
+        raise EditError(f"copy_look: unknown {bad}. Possible: {', '.join(LOOK_PARTS)}.")
+    source, = _holders(doc, p["from_id"]) if p["from_id"] != "all" else (None,)
+    if source is None:
+        raise EditError("copy_look: from_id must be one clip or overlay.")
+    source, done = copy.deepcopy(source), []
+    targets = [c for t in p["to"] for c in _holders(doc, str(t))]
+    for c in targets:
+        if c["id"] == source["id"] or c.get("kind") == "solid":
+            continue
+        length = (c["out"] - c["in"]) / c["speed"] if "out" in c else c["duration"]
+        for part in what:
+            if part == "speed":
+                if c.get("kind") == source.get("kind") == "media" and source["speed"] != c["speed"]:
+                    D._apply_clip_props(c, {"speed": source["speed"]})
+                continue
+            for k in LOOK_PARTS[part]:
+                if k not in source and k not in c or (k in ("zoom", "fit", "focus_x", "focus_y") and k not in c):
+                    continue
+                value = copy.deepcopy(source.get(k))
+                if k == "fx":  # a hit later than this clip lasts would never be seen
+                    value = [f for f in value or [] if (f.get("start") or 0) < length]
+                if k == "zoom":
+                    value = [q for q in value or [] if q["t"] <= length]
+                    value = value if len(value) > 1 or any(q["scale"] != 1 for q in value) else []
+                if value is None:
+                    c.pop(k, None)
+                else:
+                    c[k] = value
+        done.append(c["id"])
+    return {"changed": done}
 
 
 def swap_media(doc, p, ctx):

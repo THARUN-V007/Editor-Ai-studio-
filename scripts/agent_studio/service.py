@@ -23,7 +23,7 @@ from .render import Renderer, build_srt, profile, render_key
 PROJECT_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 MEDIA_ROOTS = ("raw", "input", "assets", "output")
 KEEP_PREVIEWS = 8
-TIMELINE_PARTS = ("clips", "overlays", "audio", "texts", "captions", "media", "output", "master", "caption_style", "protected", "markers", "locks", "hidden_tracks")
+TIMELINE_PARTS = ("clips", "overlays", "audio", "texts", "captions", "media", "output", "master", "caption_style", "protected", "markers", "locks", "adjustments", "hidden_tracks")
 FORMATS = {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080)}
 
 GUIDE = """HOW TO EDIT LIKE A GOOD HUMAN EDITOR
@@ -43,6 +43,8 @@ Try with test=true, look at the frames, fix, repeat, and keep good ones with sav
 FIND IT YOURSELF. suggest_visuals shows where the film is bare; gather_media fetches clips, pictures, music, sounds and memes for all of it in one call.
 edit_media then edits any photo, clip or sound itself: cut-outs, stickers, collages, colour, trims, voices, echoes. find_media and grab_media do one at a time. Do not ask
 the human to fetch things. Do tell them about anything whose rights are unclear, and give them get_credits before publishing.
+DIRECT IT. plan_video lays out kinds of videos (Tamil vlog, comedy, story, mass intro, review, Short...); study_reference measures how a video the human admires is
+edited and match_reference brings that craft to this film; review_edit then tells you where a viewer would get bored.
 BE FUNNY WITH CARE. suggest_gags finds openings, add_gag plays 26 classic jokes with timing and sound, bleep_words censors. One good joke beats five. Graphics must show true facts only.
 BE CREATIVE ON PURPOSE. Ask what each scene should make the viewer feel, then choose one idea and carry it through:
 a colour, a rhythm, a repeated move. apply_style is a good base to refine, not the finished look. Ideas that work:
@@ -317,7 +319,7 @@ class Studio:
         if start is not None or end is not None:
             def ends(i):
                 return i["end"] if i.get("end") is not None else i["start"] + i["duration"] if i.get("duration") else 1e12
-            for k in ("clips", "overlays", "audio", "texts", "captions"):
+            for k in ("clips", "overlays", "audio", "texts", "captions", "adjustments"):
                 out[k] = [i for i in out[k] if i["start"] < b and ends(i) > a]
             shown = {i.get("media_id") for k in ("clips", "overlays", "audio") for i in out[k]}
             out["media"] = {k: m for k, m in out["media"].items() if k in shown}
@@ -339,7 +341,7 @@ class Studio:
         media = {k: {a: b for a, b in m.items() if a != "sha256"} for k, m in doc["media"].items()}
         caps = [{k: c[k] for k in ("id", "start", "end", "text")} for c in doc["captions"]]
         return {"project_id": project_id, "revision": rev, "duration": rows[-1]["end"] if rows else 0.0,
-                **{k: doc[k] for k in ("output", "master", "overlays", "audio", "texts", "caption_style", "protected", "markers", "locks")}, "hidden_tracks": doc.get("hidden", []),
+                **{k: doc[k] for k in ("output", "master", "overlays", "audio", "texts", "caption_style", "protected", "markers", "locks", "adjustments")}, "hidden_tracks": doc.get("hidden", []),
                 "media": media, "clips": rows, "captions": caps}
 
     @tool("read", "SEE source footage: returns one labelled image with a frame at each requested source time.",
@@ -1038,4 +1040,4 @@ class Studio:
         return folder / name if folder and (folder / name).is_file() else None
 
 
-from . import service_code, service_easy, service_edit, service_find, service_fun, service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)
+from . import service_code, service_easy, service_edit, service_find, service_fun, service_fx, service_make, service_pro, service_ref  # noqa: E402,F401  (they add the finishing and creative tools to Studio)

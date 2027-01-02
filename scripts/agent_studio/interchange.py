@@ -23,7 +23,7 @@ def left_behind(doc: dict[str, Any]) -> list[str]:
     clips = doc["clips"]
     found = {
         "titles": doc["texts"], "captions (send the .srt instead)": doc["captions"],
-        "colour grades": [c for c in clips + doc["overlays"] if c.get("color")],
+        "colour grades": [c for c in clips + doc["overlays"] + doc.get("adjustments", []) if c.get("color")],
         "zooms and keyframes": [c for c in clips + doc["overlays"] if c.get("zoom") or c.get("keys") or c.get("volume_keys")],
         "effects, blurs and masks": [c for c in clips + doc["overlays"] if c.get("effects") or c.get("blur_regions") or c.get("mask") or c.get("blend")],
         "sound shaping and ducking": [c for c in clips + doc["audio"] if c.get("shape") or c.get("duck") or c.get("audio_lead") or c.get("audio_lag")],

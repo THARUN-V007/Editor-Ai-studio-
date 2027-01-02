@@ -398,12 +398,15 @@ def _state(doc: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
                 c = r["clip"]
                 if a is not None and (r["end"] <= a + 1e-4 or r["start"] >= b - 1e-4):
                     continue
+                over = [{k: v for k, v in q.items() if k != "id"} for q in doc.get("adjustments") or [] if q["start"] < r["end"] and q["end"] > r["start"]]  # a layer over it changes how it looks
                 look = {k: v for k, v in c.items() if k not in ("id", "origin", "in", "out", "zoom", "blur_regions", "volume_keys", "transition", "fade_in", "fade_out",
                                                                 "audio_lead", "audio_lag") and v not in (None, [], {}, 0, 0.0, False)}
                 x, y = (r["start"], r["end"]) if a is None else (max(a, r["start"]), min(b, r["end"]))
                 inside = a is None or r["start"] >= a - 1e-4
                 moving = {k: [{**q, "t": round(q["t"] + r["start"], 2)} if "t" in q else {**q, "start": round(q["start"] + r["start"], 2), "end": q["end"] and round(q["end"] + r["start"], 2)}
                               for q in c.get(k) or []] for k in ("zoom", "blur_regions", "volume_keys")}
+                if over:
+                    look["over"] = over
                 row = [round(x, 2), round(y, 2), round(D._src_at(c, x - r["start"]), 2), look, moving, c.get("transition") if inside else None]
                 last = rows[-1] if rows else None
                 # A split with nothing removed looks the same, so join it back before comparing.

@@ -2,10 +2,10 @@
    always see one timeline, one history and the same rules. Uses $, esc and toast from app.js. */
 (() => {
   const root = $("tab-studio");
-  const CLIP = { clips: "#31558f", overlays: "#7a4b93", texts: "#a3552f", captions: "#8a7325", audio: "#2f7d5b" };
-  const TRACK_NAMES = { clips: "Video", overlays: "Overlay", texts: "Titles", captions: "Captions", audio: "Sound" };
+  const CLIP = { clips: "#31558f", overlays: "#7a4b93", texts: "#a3552f", captions: "#8a7325", audio: "#2f7d5b", adjustments: "#39707c" };
+  const TRACK_NAMES = { clips: "Video", overlays: "Overlay", texts: "Titles", captions: "Captions", audio: "Sound", adjustments: "Adjustment" };
   const MARKS = { note: "#8f98ad", chapter: "#5b8cff", beat: "#2ecc71", setup: "#f1c40f", payoff: "#e67e22", reaction: "#e056c1", music: "#1abc9c" };
-  const S = { pid: null, d: null, sel: null, t: 0, px: 60, tool: "select", snap: true, left: "media", right: "edit", source: null, words: null, cut: null, waves: {}, rendering: false, job: null, shown: null, scope: null, check: null, seen: null };
+  const S = { pid: null, d: null, sel: null, t: 0, px: 60, tool: "select", snap: true, left: "media", right: "edit", source: null, words: null, cut: null, waves: {}, rendering: false, job: null, shown: null, scope: null, check: null, seen: null, also: new Set(), copied: null, secs: new Set(["Style for the whole edit", "Music"]), plans: null, review: null, judge: "" };
   const video = $("stVideo"), srcVideo = $("stSource");
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -50,18 +50,19 @@
     const before = S.d;
     S.d = d;
     if (!before || before.revision !== d.revision) {
-      S.words = null; S.cut = null; S.check = null;
+      S.words = null; S.cut = null; S.check = null; S.review = null;
       const old = before && before.project_id === d.project_id ? new Map(everything(before).map((i) => [i.id, JSON.stringify(i)])) : null;
       S.fresh = new Set(old ? everything(d).filter((i) => old.get(i.id) !== JSON.stringify(i)).map((i) => i.id) : []);
       if (!mine && before && d.last && d.last.author !== "You (Studio)") toast(`${d.last.author}: ${plain(d.last.summary)}`, 4500);
       if (S.sel && !find(S.sel)) S.sel = null;
+      S.also = new Set([...S.also].filter((id) => id !== S.sel && find(id)));
       if (S.left === "script") loadWords();
     }
     S.t = clamp(S.t, 0, d.duration);
     showPreview();
     draw();
   }
-  const everything = (d) => [...d.clips.map(({ start, end, index, ...c }) => c), ...d.overlays, ...d.audio, ...d.texts, ...d.captions];
+  const everything = (d) => [...d.clips.map(({ start, end, index, ...c }) => c), ...d.overlays, ...d.audio, ...d.texts, ...d.captions, ...d.adjustments];
 
   let queue = Promise.resolve(), renderTimer = 0;
   function edit(ops, summary) {
@@ -79,6 +80,12 @@
   async function step(tool) {
     try { await call(tool, { project_id: S.pid }); } catch (e) { toast(e.message); }
     await refresh(true); autoRender();
+  }
+  async function own(label, tool, args, say) {
+    // Something a tool makes: wait for it, show it, say what came of it.
+    const r = await wait(tool, { project_id: S.pid, ...args }, label);
+    await refresh(true); if (say) toast(say(r), 5000); autoRender();
+    return r;
   }
   function autoRender() {
     clearTimeout(renderTimer);
@@ -111,7 +118,8 @@
     const m = S.d.media[i.media_id];
     return [i.start, i.end ?? (i.loop || i.loop_out ? S.d.duration : Math.min(S.d.duration, i.start + m.duration - (i.in || 0)))];
   }
-  const name = (track, i) => i.text || (i.media_id ? file(S.d.media[i.media_id].path) : i.kind === "solid" ? "Colour" : "Freeze");
+  const picked = () => (S.sel ? [S.sel, ...S.also] : []);
+  const name = (track, i) => i.text || (track === "adjustments" ? i.label || "Adjustment" : "") || (i.media_id ? file(S.d.media[i.media_id].path) : i.kind === "solid" ? "Colour" : "Freeze");
   function tc(t) {
     const fps = Math.round(S.d ? S.d.output.fps : 30), f = Math.round(t * fps);
     const p = (v) => String(v).padStart(2, "0");
@@ -228,28 +236,42 @@
         <button class="btn sm" id="stCutWords" ${S.cut ? "" : "disabled"}>Cut selected words</button>` : `<p class="hint">Nothing has been transcribed yet.</p><button class="btn sm" id="stTranscribe">Transcribe footage</button>`;
     } else if (S.left === "create") {
       const text = $("stSay") ? $("stSay").value : "", kept = (id, other = "") => ($(id) ? $(id).value : other);
-      const list = (id, label, map, val) => `<select id="${id}" aria-label="${label}">${Object.entries(map).map(([k, about]) => `<option value="${esc(k)}" title="${esc(about)}" ${k === val ? "selected" : ""}>${esc(word(k))}</option>`).join("")}</select>`;
+      const list = (id, label, map, val) => `<select id="${id}" aria-label="${label}">${Object.entries(map).map(([k, about]) => `<option value="${esc(k)}" title="${esc(about)}" ${k === val ? "selected" : ""}>${esc(id === "stRefFrom" ? about : word(k))}</option>`).join("")}</select>`;
       const kind = kept("stGraphic", "counter"), g = C.graphics[kind] || { about: "", fields: [] };
       const rowsHint = { pairs: "One per line: name, number", lines: "One per line", messages: "One message per line. Start yours with >" }[g.fields.find((f) => ["pairs", "lines", "messages"].includes(f))];
-      box.innerHTML = `<strong>Style for the whole edit</strong><div class="row gap">${list("stStyle", "Style", C.styles, kept("stStyle", "clean"))}<button class="btn sm" id="stApplyStyle">Apply</button><button class="btn sm ghost" id="stNoStyle">Take off</button></div><p class="hint" id="stStyleAbout">${esc(C.styles[kept("stStyle", "clean")] || "")}</p>
-        <strong>Music</strong><div class="row gap">${list("stMood", "Mood", C.moods, kept("stMood", "calm"))}<button class="btn sm" id="stCompose">Compose</button><button class="btn sm ghost" id="stBeat" title="Move cuts onto the nearest beat">Cuts to beat</button></div><p class="hint">Made here to the exact length, free to use.</p>
-        <strong>Sound effect</strong><div class="row gap">${list("stFxSound", "Sound effect", C.sounds, kept("stFxSound", "whoosh"))}<button class="btn sm" id="stAddSound">Add at playhead</button></div>
-        <strong>Animated graphic</strong><div class="stack"><div class="row gap">${list("stGraphic", "Graphic", Object.fromEntries(Object.entries(C.graphics).map(([k, v]) => [k, v.about])), kind)}<button class="btn sm" id="stAddGraphic">Add at playhead</button></div><p class="hint">${esc(g.about)}</p>
+      const sec = (title) => `<details class="st-sec" data-sec="${title}" ${S.secs.has(title) ? "open" : ""}><summary>${title}</summary><div class="stack">`;
+      const vids = Object.entries(d.media).filter(([, m]) => m.kind === "video" && !m.missing), vids2 = Object.fromEntries(vids.map(([mid, m]) => [mid, file(m.path)])), refs = (S.plans || {}).reference_styles || {};
+      if (!S.plans) loadPlans();
+      box.innerHTML = `${sec("Style for the whole edit")}<div class="row gap">${list("stStyle", "Style", C.styles, kept("stStyle", "clean"))}<button class="btn sm" id="stApplyStyle">Apply</button><button class="btn sm ghost" id="stNoStyle">Take off</button></div><p class="hint" id="stStyleAbout">${esc(C.styles[kept("stStyle", "clean")] || "")}</p>
+        </div></details>${sec("Learn from a video")}<p class="hint">Add a finished video you admire to this project. Its pace, colours, captions, music and sound are measured; nothing of the video itself is used.</p>
+          ${vids.length ? `<div class="row gap">${list("stRefFrom", "Video to learn from", vids2, kept("stRefFrom"))}<button class="btn sm" id="stStudy">Study it</button></div>` : ""}<div id="stLearned">${S.learned || ""}</div>
+          ${Object.keys(refs).length ? `<div class="row gap">${list("stRefStyle", "Learned style", refs, kept("stRefStyle"))}<button class="btn sm" id="stMatchRef">Edit like it</button></div>` : ""}
+        </div></details>${sec("Music")}<div class="row gap">${list("stMood", "Mood", C.moods, kept("stMood", "calm"))}<button class="btn sm" id="stCompose">Compose</button><button class="btn sm ghost" id="stBeat" title="Move cuts onto the nearest beat">Cuts to beat</button></div><p class="hint">Made here to the exact length, free to use.</p>
+        </div></details>${sec("Sound effect")}<div class="row gap">${list("stFxSound", "Sound effect", C.sounds, kept("stFxSound", "whoosh"))}<button class="btn sm" id="stAddSound">Add at playhead</button></div>
+        </div></details>${sec("Animated graphic")}<div class="stack"><div class="row gap">${list("stGraphic", "Graphic", Object.fromEntries(Object.entries(C.graphics).map(([k, v]) => [k, v.about])), kind)}<button class="btn sm" id="stAddGraphic">Add at playhead</button></div><p class="hint">${esc(g.about)}</p>
           ${g.fields.includes("title") ? `<input id="stGTitle" aria-label="Title" placeholder="Title" value="${esc(kept("stGTitle"))}">` : ""}${g.fields.includes("value") ? `<input id="stGValue" type="number" aria-label="Number" placeholder="Number" value="${esc(kept("stGValue", "100"))}">` : ""}
           ${g.fields.includes("text") ? `<textarea id="stGText" rows="3" aria-label="Text" placeholder="Text">${esc(kept("stGText"))}</textarea>` : ""}${rowsHint ? `<textarea id="stGItems" rows="4" aria-label="Rows" placeholder="${rowsHint}">${esc(kept("stGItems"))}</textarea>` : ""}</div>
-        <strong>Find online</strong><div class="row gap">${list("stWebKind", "What to look for", { meme: "Blank meme templates", image: "Openly licensed pictures", music: "Openly licensed music", sound: "Openly licensed sounds", video: "Openly licensed clips" }, kept("stWebKind", "meme"))}<input id="stWebQ" type="search" aria-label="Words to search for" placeholder="surprised, hard choice, cat" value="${esc(kept("stWebQ"))}"><button class="btn sm" id="stWebGo">Search</button></div>
+        </div></details>${sec("Find online")}<div class="row gap">${list("stWebKind", "What to look for", { meme: "Blank meme templates", image: "Openly licensed pictures", music: "Openly licensed music", sound: "Openly licensed sounds", video: "Openly licensed clips" }, kept("stWebKind", "meme"))}<input id="stWebQ" type="search" aria-label="Words to search for" placeholder="surprised, hard choice, cat" value="${esc(kept("stWebQ"))}"><button class="btn sm" id="stWebGo">Search</button></div>
           <input id="stMemeTop" aria-label="Words on top of the meme" placeholder="Words on top (memes)" value="${esc(kept("stMemeTop"))}"><input id="stMemeBottom" aria-label="Words at the bottom of the meme" placeholder="Words at the bottom (memes)" value="${esc(kept("stMemeBottom"))}"><div id="stWebHits" class="stack">${S.web || ""}</div><p class="hint">Your words are sent to Imgflip, Openverse, Wikimedia, NASA and the Internet Archive, and to Pixabay if you added its key.</p>
-        <strong>Joke</strong><div class="row gap">${list("stGag", "Joke", C.gags, kept("stGag", "dramatic_zoom"))}<button class="btn sm" id="stAddGag">Add at playhead</button></div><p class="hint" id="stGagAbout">${esc(C.gags[kept("stGag", "dramatic_zoom")] || "")}</p><input id="stGagText" aria-label="Words for the joke" placeholder="Words for the joke, if it needs any" value="${esc(kept("stGagText"))}">
-        <strong>Designed title</strong><input id="stTitleText" aria-label="Title text" placeholder="Title text" value="${esc(kept("stTitleText"))}"><div class="row gap">${list("stTitleLook", "Title style", C.titles, kept("stTitleLook", "gradient"))}<button class="btn sm" id="stAddTitle">Add at playhead</button></div>
-        <strong>Moving background</strong><div class="row gap">${list("stBack", "Background", C.backgrounds, kept("stBack", "mesh"))}<button class="btn sm" id="stAddBack">Add to end</button></div>
-        <strong>Special effect on this clip</strong><div class="row gap">${list("stCodeFx", "Special effect", C.code_effects, kept("stCodeFx", "dream"))}<button class="btn sm" id="stAddCodeFx">Apply</button></div>
-        <strong>To share</strong><div class="row gap"><button class="btn sm ghost" id="stThumb">Thumbnail from this frame</button><button class="btn sm ghost" id="stShorts">Find Shorts</button></div><div id="stIdeas" class="stack"></div>
-        <strong>Shapes</strong><div class="st-shapes">${C.shapes.map((k) => `<button class="btn sm ghost" data-shape="${k}">${esc(word(k))}</button>`).join("")}</div>
+        </div></details>${sec("Joke")}<div class="row gap">${list("stGag", "Joke", C.gags, kept("stGag", "dramatic_zoom"))}<button class="btn sm" id="stAddGag">Add at playhead</button></div><p class="hint" id="stGagAbout">${esc(C.gags[kept("stGag", "dramatic_zoom")] || "")}</p><input id="stGagText" aria-label="Words for the joke" placeholder="Words for the joke, if it needs any" value="${esc(kept("stGagText"))}">
+        </div></details>${sec("Designed title")}<input id="stTitleText" aria-label="Title text" placeholder="Title text" value="${esc(kept("stTitleText"))}"><div class="row gap">${list("stTitleLook", "Title style", C.titles, kept("stTitleLook", "gradient"))}<button class="btn sm" id="stAddTitle">Add at playhead</button></div>
+        </div></details>${sec("Moving background")}<div class="row gap">${list("stBack", "Background", C.backgrounds, kept("stBack", "mesh"))}<button class="btn sm" id="stAddBack">Add to end</button></div>
+        </div></details>${sec("Special effect on this clip")}<div class="row gap">${list("stCodeFx", "Special effect", C.code_effects, kept("stCodeFx", "dream"))}<button class="btn sm" id="stAddCodeFx">Apply</button></div>
+        </div></details>${sec("To share")}<div class="row gap"><button class="btn sm ghost" id="stThumb">Thumbnail from this frame</button><button class="btn sm ghost" id="stShorts">Find Shorts</button></div><div id="stIdeas" class="stack"></div>
+        </div></details>${sec("Show the sound")}<div class="row gap">${list("stViz", "Look", { bars: "Bars", wave: "A wave", ring: "A ring" }, kept("stViz", "bars"))}<button class="btn sm" id="stAddViz">Add at playhead</button></div><p class="hint">Follows the selected sound or clip, or the first voice or music.</p>
+        </div></details>${sec("Progress bar")}<button class="btn sm" id="stBar">Add a progress bar</button><p class="hint">Runs along the bottom. Add it when the length is final.</p>
+        </div></details>${sec("Shapes")}<div class="st-shapes">${C.shapes.map((k) => `<button class="btn sm ghost" data-shape="${k}">${esc(word(k))}</button>`).join("")}</div>
         <div class="row gap"><label class="hint" for="stInk">Colour</label><input id="stInk" type="color" value="${esc(S.ink || "#ffd84d")}"></div><p class="hint">Placed at the playhead for three seconds.</p>
-        <strong>Voice-over</strong><textarea id="stSay" rows="4" aria-label="Voice-over text" placeholder="Type what the voice should say">${esc(text)}</textarea><button class="btn sm" id="stSpeak">Speak it at the playhead</button><p class="hint">Uses the voice built into Windows. Nothing is uploaded.</p>`;
+        </div></details>${sec("Voice-over")}<textarea id="stSay" rows="4" aria-label="Voice-over text" placeholder="Type what the voice should say">${esc(text)}</textarea><button class="btn sm" id="stSpeak">Speak it at the playhead</button><p class="hint">Uses the voice built into Windows. Nothing is uploaded.</p></div></details>`;
     } else {
       box.innerHTML = [...d.history].reverse().map((h) => `<button class="st-rev ${h.revision === d.revision ? "on" : ""}" data-rev="${esc(h.revision)}">${esc(plain(h.summary))}<small>${esc(h.author)}, ${esc(new Date(h.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }))}, ${esc(h.revision)}</small></button>`).join("") || `<p class="hint">No edits yet.</p>`;
     }
+  }
+  async function loadPlans() {
+    S.plans = { kinds: {}, reference_styles: {} };
+    try { S.plans = await call("plan_video"); } catch (e) { return toast(e.message); }
+    if (S.left === "create") drawLeft();
+    if (S.right === "check") drawRight();
   }
   async function loadWords() {
     const pid = S.pid;
@@ -285,9 +307,24 @@
         return loadWords();
       }
       if (t.dataset.shape) { S.ink = $("stInk").value; await call("add_shape", { project_id: S.pid, shape: t.dataset.shape, color: S.ink, start: r3(S.t), duration: r3(clamp(S.d.duration - S.t, 0.1, 3)) }); await refresh(true); return autoRender(); }
-      const own = async (label, tool, args, say) => { const r = await wait(tool, { project_id: S.pid, ...args }, label); await refresh(true); if (say) toast(say(r), 5000); autoRender(); return r; };
       if (t.id === "stApplyStyle" || t.id === "stNoStyle") return await own("Styling", "apply_style", { style: t.id === "stNoStyle" ? "none" : $("stStyle").value }, (r) => (t.id === "stNoStyle" ? "Style taken off." : `Style applied: ${r.camera_moves} camera moves, ${r.transitions} transitions.`));
       if (t.id === "stCompose") return await own("Composing", "make_music", { mood: $("stMood").value });
+      if (t.id === "stStudy") {
+        const from = $("stRefFrom").value, style = (file(S.d.media[from].path).replace(/\.[^.]*$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "style").slice(0, 40);
+        const args = { media_id: from, name: style, replace: true }; let r = await own("Studying", "study_reference", args);
+        if (!r.image_base64) r = await call("study_reference", { project_id: S.pid, ...args });
+        S.learned = `${r.image_base64 ? `<img src="data:image/jpeg;base64,${r.image_base64}" alt="Moments of the reference" style="width:100%">` : ""}<ul class="hint" style="margin:4px 0;padding-left:16px">${r.in_words.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+        return await loadPlans();
+      }
+      if (t.id === "stMatchRef") { const r = await own("Matching the style", "match_reference", { style: $("stRefStyle").value }); S.review = null; S.right = "check"; drawRight(); return toast(r.left_to_you ? r.left_to_you[0] : r.note, 7000); }
+      if (t.id === "stBar") return await own("Adding the bar", "add_progress_bar", {});
+      if (t.id === "stAddViz") {
+        const hit = S.sel && find(S.sel), has = (q) => q && q.media_id && S.d.media[q.media_id].has_audio, from = hit && has(hit.item) ? hit.item : S.d.audio.find((q) => q.role === "voiceover") || S.d.audio.find((q) => q.role === "bgm") || S.d.clips.find(has);
+        if (!from) return toast("There is no sound to show yet.");
+        const at = Math.max(S.t, from.start), left = (from.end ?? S.d.duration) - at;
+        if (left < 0.5) return toast("Put the playhead where that sound is heard.");
+        return await own("Drawing the sound", "make_visualizer", { media_id: from.media_id, start: r3(at), source_in: r3((from.in || 0) + (at - from.start) * (from.speed || 1)), duration: r3(Math.min(600, left)), kind: $("stViz").value });
+      }
       if (t.id === "stBeat") return await own("Finding the beat", "sync_to_beat", {}, (r) => `Moved ${r.cuts_moved} cuts onto the beat, left ${r.cuts_left}.`);
       if (t.id === "stAddSound") { await call("make_sound", { project_id: S.pid, kind: $("stFxSound").value, start: r3(S.t) }); await refresh(true); return autoRender(); }
       if (t.id === "stAddGraphic") {
@@ -332,6 +369,7 @@
       }
     } catch (err) { toast(err.message, 6000); }
   });
+  $("stLeft").addEventListener("toggle", (e) => { const k = e.target.dataset.sec; if (k) S.secs[e.target.open ? "add" : "delete"](k); }, true);
   $("stLeft").addEventListener("dblclick", (e) => { const c = e.target.closest(".st-media"); if (c) openSource(c.dataset.mid); });
   $("stLeft").addEventListener("change", (e) => { if (["stStyle", "stGraphic"].includes(e.target.id)) drawLeft(); });
   $("stLeft").addEventListener("input", (e) => { if (e.target.id === "stFind") drawLeft(); });
@@ -343,13 +381,32 @@
     } catch (err) { toast(err.message); }
   });
   $("stLeft").addEventListener("dragstart", (e) => { const c = e.target.closest(".st-media"); if (c) e.dataTransfer.setData("text/media", c.dataset.mid); });
-  $("stFiles").addEventListener("change", async (e) => {
-    for (const f of e.target.files) {
+  async function upload(files) {
+    const ids = [];
+    for (const f of files) {
       busy(`Adding ${f.name}`);
-      const r = await fetch(`/api/studio/${S.pid}/upload/${encodeURIComponent(f.name)}`, { method: "PUT", body: f });
-      if (!r.ok) toast((await r.json().catch(() => ({}))).error || "That file could not be added.", 6000);
+      try {
+        const r = await fetch(`/api/studio/${S.pid}/upload/${encodeURIComponent(f.name)}`, { method: "PUT", body: f }), data = await r.json().catch(() => ({}));
+        if (r.ok) ids.push(data.media_id); else toast(data.error || "That file could not be added.", 6000);
+      } catch { toast(`${f.name} could not be sent.`, 6000); }
     }
-    busy(""); e.target.value = ""; refresh(true);
+    busy(""); await refresh(true);
+    return ids;
+  }
+  $("stFiles").addEventListener("change", async (e) => { const files = [...e.target.files]; e.target.value = ""; await upload(files); });
+  $("stSrt").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    try { const r = await call("import_captions", { project_id: S.pid, text: await f.text() }); await refresh(true); toast(`Brought in ${r.captions} captions.`); autoRender(); } catch (err) { toast(err.message, 6000); }
+  });
+  // Files dragged in from the computer: onto the timeline to use them there, anywhere else just to have them.
+  const filesIn = (e) => S.d && e.dataTransfer && e.dataTransfer.types.includes("Files");
+  root.addEventListener("dragover", (e) => { if (filesIn(e)) { e.preventDefault(); root.classList.add("dropping"); } });
+  root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove("dropping"); });
+  root.addEventListener("drop", async (e) => {
+    root.classList.remove("dropping"); if (!filesIn(e)) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files], lane = e.target.closest("[data-track]"), at = e.target.closest("#stLanes") ? dropAt(e, lane) : null;
+    for (const mid of await upload(files)) if (at && mid && S.d.media[mid].kind !== "lut") await addMedia(mid, at.how, Math.min(at.t, S.d.duration));
   });
 
   // ---------------------------------------------------------------- right: inspector, colour, check
@@ -395,17 +452,27 @@
     }
     if (S.right === "check") {
       const c = S.check;
-      box.innerHTML = `<button class="btn sm" id="stCheck">Check this edit</button>${c ? (c.issues || []).map((i) => `<div class="st-issue">${esc(typeof i === "string" ? i : i.message || i.issue || JSON.stringify(i))}</div>`).join("") + (c.story_notes || []).map((i) => `<div class="st-issue note">${esc(i)}</div>`).join("") + (!(c.issues || []).length && !(c.story_notes || []).length ? `<p class="hint">No problems found.</p>` : "") + (c.note ? `<p class="hint">${esc(c.note)}</p>` : "") : `<p class="hint">Looks for flash frames, unreadable text, black or silent stretches, loudness, and story problems such as a setup that lost its payoff.</p>`}`;
+      const r = S.review, p = S.plans || { kinds: {}, reference_styles: {} };
+      if (!S.plans) loadPlans();
+      const group = (label, kind, names) => (names.length ? `<optgroup label="${label}">${names.map((k) => `<option value="${kind}:${esc(k)}" ${S.judge === `${kind}:${k}` ? "selected" : ""}>${esc(word(k))}</option>`).join("")}</optgroup>` : "");
+      box.innerHTML = `<strong>Is it boring?</strong><div class="row gap"><select id="stJudgeBy" aria-label="Compare with"><option value="">Any video</option>${group("Kind of video", "kind", Object.keys(p.kinds))}${group("Learned style", "style", Object.keys(p.reference_styles))}</select><button class="btn sm" id="stJudge">Judge the cut</button></div>`
+        + (r ? r.fix_first.map((q) => `<button class="st-issue" ${q.at == null ? "" : `data-at="${q.at}"`}>${q.at == null ? "" : `${short(q.at)} · `}${esc(q.what)}<small>${esc(q.do)}</small></button>`).join("") + r.good.map((q) => `<p class="hint">${esc(q)}</p>`).join("") : `<p class="hint">Looks at the opening, still stretches, pace, music, captions and ending. Click a remark to go there.</p>`)
+        + `<strong>Is anything broken?</strong><button class="btn sm" id="stCheck">Check this edit</button>${c ? (c.issues || []).map((i) => `<div class="st-issue">${esc(typeof i === "string" ? i : i.message || i.issue || JSON.stringify(i))}</div>`).join("") + (c.story_notes || []).map((i) => `<div class="st-issue note">${esc(i)}</div>`).join("") + (!(c.issues || []).length && !(c.story_notes || []).length ? `<p class="hint">No problems found.</p>` : "") + (c.note ? `<p class="hint">${esc(c.note)}</p>` : "") : `<p class="hint">Looks for flash frames, unreadable text, black or silent stretches, loudness, and story problems such as a setup that lost its payoff.</p>`}`;
       return;
     }
     const hit = S.sel && find(S.sel);
     let html = "";
+    if (S.also.size && hit) {
+      S.formFor = "many";
+      box.innerHTML = `<strong>${S.also.size + 1} selected</strong><p class="hint">Drag one to move the titles, overlays and sounds among them together.</p>${["clips", "overlays"].includes(hit.track) ? `<button class="btn sm" data-do="samelook">Give all the look of ${esc(name(hit.track, hit.item))}</button>` : ""}<button class="btn sm danger" data-do="delete">Delete all</button>`;
+      return;
+    }
     if (!hit) {
       const o = d.output, buses = d.master.buses || {};
       html = part("Format", "output", pick("size", "Shape", [["", `${o.width} x ${o.height}`], ["1920x1080", "Wide 16:9"], ["1080x1920", "Vertical 9:16"], ["1080x1080", "Square"], ["1080x1350", "Portrait 4:5"], ["3840x2160", "4K wide"]], "") + pick("fps", "Frame rate", [...new Set([24, 25, 30, 50, 60, o.fps])], o.fps) + field("background", "Background", "color", o.background), isOpen("output", true))
         + part("Mix", "master", pick("target_lufs", "Loudness", [[-14, "YouTube, -14"], [-16, "Podcast, -16"], [-23, "Broadcast, -23"], ...([-14, -16, -23].includes(d.master.target_lufs) ? [] : [[d.master.target_lufs, d.master.target_lufs]])], d.master.target_lufs) + range("duck_db", "Duck music", 0, 30, 1, d.master.duck_db)
           + [["speech", "Speech"], ["music", "Music"], ["effects", "Effects"]].map(([k, n]) => range(`bus:${k}`, n, -30, 12, 0.5, (buses[k] || {}).volume_db || 0)).join(""), isOpen("master", true))
-        + part("Caption style", "captions", pick("preset", "Look", [["", "Choose a look"], ...named(C.caption_looks)], "") + field("size", "Size", "number", d.caption_style.size) + field("color", "Colour", "color", d.caption_style.color) + field("highlight", "Spoken word", "color", d.caption_style.highlight || "#ffd84d") + range("y", "Height", 0.05, 0.95, 0.01, d.caption_style.y) + pick("animation", "Animation", named(["none", "fade", "pop", "slide_up", "slide_left"]), d.caption_style.animation) + tick2("uppercase", "Capitals", d.caption_style.uppercase) + tick2("box", "Box", d.caption_style.box) + `<button class="btn sm ghost all" data-do="captions">Make captions from speech</button>`, isOpen("captions", false))
+        + part("Caption style", "captions", pick("preset", "Look", [["", "Choose a look"], ...named(C.caption_looks)], "") + field("size", "Size", "number", d.caption_style.size) + field("color", "Colour", "color", d.caption_style.color) + field("highlight", "Spoken word", "color", d.caption_style.highlight || "#ffd84d") + range("y", "Height", 0.05, 0.95, 0.01, d.caption_style.y) + pick("animation", "Animation", named(["none", "fade", "pop", "slide_up", "slide_left"]), d.caption_style.animation) + tick2("uppercase", "Capitals", d.caption_style.uppercase) + tick2("box", "Box", d.caption_style.box) + `<button class="btn sm ghost all" data-do="captions">Make captions from speech</button><button class="btn sm ghost all" data-do="srt">Bring in an SRT file</button>`, isOpen("captions", false))
         + `<p class="hint">Select something on the timeline to change it.</p>`;
     } else {
       const { track, item: i } = hit, m = i.media_id ? d.media[i.media_id] : null;
@@ -425,6 +492,9 @@
           + (m && m.has_audio ? part("Sound", "itemsound", tick2("muted", "Mute", i.muted) + range("volume_db", "Volume dB", -40, 12, 0.5, i.volume_db), isOpen("itemsound", false)) : "");
       } else if (track === "texts") {
         html += part("Title", "item", `<label>Text</label><textarea class="wide" rows="2" data-k="text" aria-label="Text">${esc(i.text)}</textarea>` + field("font", "Font", "text", i.font) + range("size", "Size", 0.02, 0.3, 0.005, i.size) + field("color", "Colour", "color", i.color) + field("stroke", "Outline", "color", i.stroke || "#000000") + tick2("box", "Box", i.box) + (i.keys && i.keys.length ? `<p class="hint all">Animated with ${i.keys.length} keyframes. <button class="btn sm ghost" data-do="unkey">Remove animation</button></p>` : range("x", "Across", 0, 1, 0.01, i.x) + range("y", "Down", 0, 1, 0.01, i.y)) + pick("animation", "Animation", named(C.animations), i.animation), isOpen("item", true)) + part("Motion", "motion", motionForm(), isOpen("motion", false));
+      } else if (track === "adjustments") {
+        const c = i.color || {};
+        html += part("Adjustment", "adjust", field("label", "Name", "text", i.label) + range("fade", "Fade", 0, 5, 0.1, i.fade) + pick("preset", "Look", [["", "Choose a look"], ...LOOKS], "") + COLOR.map(([k, l, a, b, s, v]) => range(k, l, a, b, s, c[k] ?? v)).join("") + pick("fx", "Effect", [["", "None"], ...named(Object.keys(C.fx))], (i.fx[0] || {}).name || "") + (i.fx[0] ? range("amount", "Strength", 0, 1, 0.05, i.fx[0].amount ?? 0.5) : ""), true) + `<p class="hint">Changes everything under it, across cuts. Titles and captions stay as they are.</p>`;
       } else if (track === "captions") {
         html += part("Caption", "item", `<label>Text</label><textarea class="wide" rows="2" data-k="text" aria-label="Text">${esc(i.text)}</textarea>`, true);
       } else {
@@ -465,6 +535,19 @@
       if (key.startsWith("eq_")) { f.querySelectorAll(`[data-k=${key}]`).forEach((q) => { q.value = v; }); const mine = EQ.map(([k, , type, freq]) => ({ type, freq, gain: val(`eq_${k}`) })); was.eq = [...(was.eq || []).filter((b) => !EQ.some(([, , type, freq]) => b.type === type && b.freq === freq)), ...mine.filter((b) => b.gain)]; } else was[key] = v;
       return edit({ op: "set_audio", target_id: i.id, ...was });
     }
+    if (group === "adjust") {
+      // A layer is replaced as a whole, in one step.
+      const layer = { start: i.start, end: i.end, fade: i.fade, label: i.label, color: { ...i.color }, fx: i.fx.map((q) => ({ ...q })) };
+      if (key === "fade" || key === "label") layer[key] = v;
+      else if (key === "preset") { if (!v) return; layer.color = { preset: v }; }
+      else if (key === "fx") layer.fx = v ? [{ name: v, amount: 0.5 }] : [];
+      else if (key === "amount") layer.fx[0].amount = v;
+      else layer.color[key] = v;
+      if (!Object.keys(layer.color).length) delete layer.color;
+      if (!layer.color && !layer.fx.length) layer.color = { exposure: 0 };
+      const was = new Set(S.d.adjustments.map((q) => q.id));
+      return edit([{ op: "delete_item", item_id: i.id }, { op: "add_adjustment", ...layer }], "Changed an adjustment").then(() => { const now = S.d.adjustments.find((q) => !was.has(q.id)); if (now) { S.sel = now.id; draw(); } });
+    }
     if (group === "color") {
       const keep = {};
       for (const [k] of [...COLOR, ["brightness"], ["gamma"], ["lut_media_id"]]) if (i.color && i.color[k] != null) keep[k] = i.color[k];
@@ -484,6 +567,7 @@
     if (el.type === "range" && el.dataset.k) { const n = el.nextElementSibling; if (n && n.dataset.k === el.dataset.k) n.value = el.value; }
   });
   $("stRight").addEventListener("change", (e) => {
+    if (e.target.id === "stJudgeBy") { S.judge = e.target.value; return; }
     const el = e.target;
     if (el.dataset.lum) {
       const w = $("stRight").querySelector(`[data-wheel=${el.dataset.lum}]`), v = w.dataset.v.split(",").map(Number), m = (v[0] + v[1] + v[2]) / 3;
@@ -510,6 +594,7 @@
     const t = e.target, what = t.dataset.do;
     try {
       if (what === "delete") return remove(true);
+      if (what === "samelook") return edit({ op: "copy_look", from_id: S.sel, to: [...S.also] });
       if (what === "unkey") return edit({ op: "set_keyframes", item_id: S.sel, keyframes: [] });
       if (what === "fx" || what === "fxhit") {
         const a = span(hitTrack(), find(S.sel).item)[0], at = r3(Math.max(0, S.t - a));
@@ -527,6 +612,9 @@
         await refresh(true); return autoRender();
       }
       if (t.id === "stScopes") { S.scope = await call("view_scopes", { project_id: S.pid, time: r3(S.t) }); return drawRight(); }
+      const issue = t.closest("[data-at]"); if (issue) return seek(+issue.dataset.at);
+      if (t.id === "stJudge") { const [k, v] = S.judge.split(":"); S.review = await wait("review_edit", { project_id: S.pid, ...(v ? { [k]: v } : {}) }, "Watching the cut"); return drawRight(); }
+      if (what === "srt") return $("stSrt").click();
       if (t.id === "stCheck") { busy("Checking"); try { S.check = await call("check_edit", { project_id: S.pid }); } finally { busy(""); } return drawRight(); }
     } catch (err) { toast(err.message, 6000); }
   });
@@ -546,6 +634,7 @@
       rows.forEach((r, k) => out.push({ track, items: r.items, label: k ? "" : label, h }));
     };
     pack("texts", d.texts, "Titles", 24);
+    pack("adjustments", d.adjustments, "Adjustment", 22);
     if (d.captions.length) out.push({ track: "captions", items: d.captions, label: "Captions", h: 24 });
     for (const layer of [...new Set(d.overlays.map((o) => o.layer || 0))].sort((a, b) => b - a)) pack("overlays", d.overlays.filter((o) => (o.layer || 0) === layer), `Overlay ${layer + 1}`, 38);
     out.push({ track: "clips", items: d.clips, label: "Video", h: 70 });
@@ -556,7 +645,7 @@
     const d = S.d, box = $("stLanes"), heads = $("stHeads");
     if (!d) { box.innerHTML = heads.innerHTML = ""; return; }
     const width = Math.max($("stScroll").clientWidth - 2, (d.duration + 4) * S.px), rows = lanes(), shut = new Set(d.locks.filter((l) => l.start == null && l.end == null).flatMap((l) => l.tracks));
-    heads.innerHTML = `<div class="st-head" style="height:27px"></div>` + rows.map((r) => `<div class="st-head" style="height:${r.h + 1}px"><span>${r.label}</span>${r.label && ["texts", "captions", "overlays"].includes(r.track) ? `<button data-show="${r.track}" class="${d.hidden_tracks.includes(r.track) ? "on" : ""}" title="Show or hide this track in the picture">${d.hidden_tracks.includes(r.track) ? "Hidden" : "Hide"}</button>` : ""}${r.label ? `<button data-lock="${r.track}" class="${shut.has(r.track) ? "on" : ""}" title="${shut.has(r.track) ? "Locked: no one, including an AI, can change it. Click to unlock." : "Lock this track, also against AIs"}">${shut.has(r.track) ? "Locked" : "Lock"}</button>` : ""}</div>`).join("");
+    heads.innerHTML = `<div class="st-head" style="height:27px"></div>` + rows.map((r) => `<div class="st-head" style="height:${r.h + 1}px"><span>${r.label}</span>${r.label && ["texts", "captions", "overlays"].includes(r.track) ? `<button data-show="${r.track}" class="${d.hidden_tracks.includes(r.track) ? "on" : ""}" title="Show or hide this track in the picture">${d.hidden_tracks.includes(r.track) ? "Hidden" : "Hide"}</button>` : ""}${r.label && r.track !== "adjustments" ? `<button data-lock="${r.track}" class="${shut.has(r.track) ? "on" : ""}" title="${shut.has(r.track) ? "Locked: no one, including an AI, can change it. Click to unlock." : "Lock this track, also against AIs"}">${shut.has(r.track) ? "Locked" : "Lock"}</button>` : ""}</div>`).join("");
     const stepBy = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => s * S.px >= 70) || 1200;
     let html = `<div class="st-ruler" id="stRuler">`;
     for (let t = 0; t * S.px < width; t += stepBy) html += `<span style="left:${t * S.px}px">${stepBy < 1 ? short(t) : `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`}</span>`;
@@ -574,7 +663,7 @@
         if (r.track === "clips" && i.transition) inner += `<div class="tr" style="width:${i.transition.duration * S.px}px"></div>`;
         for (const k of i.keys || i.volume_keys || i.zoom || []) inner += `<span class="kf" style="left:${k.t * S.px}px"></span>`;
         const tags = [i.speed && i.speed !== 1 ? `${i.speed}x` : "", i.reverse ? "reversed" : "", i.audio_lead || i.audio_lag ? "J/L" : "", i.color && typeof i.color === "object" && Object.keys(i.color).length ? "graded" : ""].filter(Boolean).join(" ");
-        html += `<div class="st-item ${i.id === S.sel ? "on" : ""} ${S.fresh && S.fresh.has(i.id) ? "fresh" : ""} ${(i.muted && r.track === "audio") || d.hidden_tracks.includes(r.track) ? "dim" : ""}" tabindex="0" data-id="${i.id}" style="left:${a * S.px}px;width:${w}px;--c:${CLIP[r.track]}" title="${esc(name(r.track, i))}">${inner}${w > 26 ? `<span class="lbl">${esc(name(r.track, i))}${tags ? ` · ${tags}` : ""}</span>` : ""}${r.track === "captions" ? "" : '<div class="grip" style="left:0" data-edge="in"></div><div class="grip" style="right:0" data-edge="out"></div>'}</div>`;
+        html += `<div class="st-item ${i.id === S.sel ? "on" : ""} ${S.also.has(i.id) ? "also" : ""} ${r.track === "adjustments" ? "adj" : ""} ${S.fresh && S.fresh.has(i.id) ? "fresh" : ""} ${(i.muted && r.track === "audio") || d.hidden_tracks.includes(r.track) ? "dim" : ""}" tabindex="0" data-id="${i.id}" style="left:${a * S.px}px;width:${w}px;--c:${CLIP[r.track]}" title="${esc(name(r.track, i))}">${inner}${w > 26 ? `<span class="lbl">${esc(name(r.track, i))}${tags ? ` · ${tags}` : ""}</span>` : ""}${r.track === "captions" ? "" : '<div class="grip" style="left:0" data-edge="in"></div><div class="grip" style="right:0" data-edge="out"></div>'}</div>`;
       }
       html += d.locks.filter((l) => l.tracks.includes(r.track)).map((l) => `<div class="st-lockzone" style="left:${(l.start || 0) * S.px}px;width:${((l.end ?? d.duration) - (l.start || 0)) * S.px}px"></div>`).join("") + "</div>";
     }
@@ -627,14 +716,21 @@
     closeSource();
     if (!el) {
       // Ruler and empty space: move the playhead.
-      if (!e.target.closest(".st-ruler")) { S.sel = null; draw(); }
+      if (!e.target.closest(".st-ruler")) { S.sel = null; S.also.clear(); draw(); }
       seek(atX(e));
       const move = (ev) => seek(snapTo(atX(ev), edges().filter((t) => t !== S.t))[0]), up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
       addEventListener("pointermove", move); addEventListener("pointerup", up);
       return;
     }
     const id = el.dataset.id, { track, item } = find(id), edge = e.target.dataset.edge;
-    if (S.sel !== id) { S.sel = id; root.querySelectorAll(".st-item.on").forEach((x) => x.classList.remove("on")); el.classList.add("on"); S.right = "edit"; drawRight(); }
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      if (!S.sel) S.sel = id;
+      else if (S.sel === id) { S.sel = [...S.also][0] || null; S.also.delete(S.sel); }
+      else if (!S.also.delete(id)) S.also.add(id);
+      S.right = "edit"; drawRight(); return drawTimeline();
+    }
+    if (!S.also.has(id) && S.sel !== id && S.also.size) { S.also.clear(); root.querySelectorAll(".st-item.also").forEach((x) => x.classList.remove("also")); }
+    if (!S.also.has(id) && S.sel !== id) { S.sel = id; root.querySelectorAll(".st-item.on").forEach((x) => x.classList.remove("on")); el.classList.add("on"); S.right = "edit"; drawRight(); }
     if (track === "captions") return seek(item.start);
     drag(e, el, track, item, edge);
   });
@@ -663,8 +759,13 @@
       dt = r3(dt);
       if (!dt || ev.type === "pointercancel") return drawTimeline();
       if (!clip) {
-        if (!edge) return edit({ op: "update_item", item_id: item.id, start: r3(Math.max(0, a + dt)), ...(track === "texts" || (track === "audio" && item.end != null) ? { end: r3(b + Math.max(dt, -a)) } : {}) });
-        if (track === "texts") return edit({ op: "update_item", item_id: item.id, [edge === "in" ? "start" : "end"]: r3(edge === "in" ? Math.max(0, a + dt) : b + dt) });
+        const others = picked().length > 1 && picked().includes(item.id) ? picked().filter((q) => q !== item.id).map(find).filter((q) => !["clips", "captions"].includes(q.track)) : [];
+        if (!edge && others.length) {
+          const all = [{ track, item }, ...others], by = Math.max(dt, -Math.min(...all.map((q) => q.item.start)));
+          return edit(all.map((q) => ({ op: "update_item", item_id: q.item.id, start: r3(q.item.start + by), ...(q.item.end != null ? { end: r3(q.item.end + by) } : {}) })), `Moved ${all.length} items`);
+        }
+        if (!edge) return edit({ op: "update_item", item_id: item.id, start: r3(Math.max(0, a + dt)), ...(track === "texts" || track === "adjustments" || (track === "audio" && item.end != null) ? { end: r3(b + Math.max(dt, -a)) } : {}) });
+        if (track === "texts" || track === "adjustments") return edit({ op: "update_item", item_id: item.id, [edge === "in" ? "start" : "end"]: r3(edge === "in" ? Math.max(0, a + dt) : b + dt) });
         const inMove = { start: r3(a + dt), ...(S.d.media[item.media_id].kind === "image" ? {} : { in: r3(Math.max(0, (item.in || 0) + dt * speed)) }) };
         if (track === "overlays") return edit({ op: "update_item", item_id: item.id, ...(edge === "in" ? { ...inMove, duration: r3(b - a - dt) } : { duration: r3(b - a + dt) }) });
         return edit({ op: "update_item", item_id: item.id, ...(edge === "in" ? { ...inMove, end: r3(b) } : { end: r3(b + dt) }) });
@@ -689,9 +790,13 @@
   $("stLanes").addEventListener("drop", (e) => {
     const mid = e.dataTransfer.getData("text/media"); if (!mid) return;
     e.preventDefault();
-    const lane = e.target.closest("[data-track]"), track = lane ? lane.dataset.track : "clips", t = (e.clientX - $("stLanes").getBoundingClientRect().left) / S.px;
-    addMedia(mid, track === "overlays" || track === "texts" ? "overlay" : track === "audio" ? "sound" : t >= S.d.duration ? "end" : "insert", Math.min(t, S.d.duration));
+    const at = dropAt(e, e.target.closest("[data-track]"));
+    addMedia(mid, at.how, Math.min(at.t, S.d.duration));
   });
+  function dropAt(e, lane) {
+    const track = lane ? lane.dataset.track : "clips", t = Math.max(0, (e.clientX - $("stLanes").getBoundingClientRect().left) / S.px);
+    return { t, how: track === "overlays" || track === "texts" || track === "adjustments" ? "overlay" : track === "audio" ? "sound" : t >= S.d.duration ? "end" : "insert" };
+  }
   $("stHeads").addEventListener("click", (e) => {
     const show = e.target.dataset.show; if (show) return edit({ op: "show_track", track: show, visible: S.d.hidden_tracks.includes(show) });
     const track = e.target.dataset.lock; if (!track) return;
@@ -715,8 +820,95 @@
   function remove(ripple) {
     if (S.left === "script" && S.cut && !S.sel) return cutWords();
     const hit = S.sel && find(S.sel); if (!hit) return;
-    edit(hit.track === "clips" ? { op: "delete_clip", clip_id: S.sel, ripple } : { op: "delete_item", item_id: S.sel });
+    // Things lying over the film go first: cutting a clip out can take them along.
+    const gone = picked().map((id) => [id, find(id).track]).sort((a, b) => (a[1] === "clips") - (b[1] === "clips"));
+    if (S.also.size && gone.filter((q) => q[1] === "clips").length === S.d.clips.length) return toast("That would delete every clip. Leave at least one.");
+    edit(gone.map(([id, track]) => (track === "clips" ? { op: "delete_clip", clip_id: id, ripple } : { op: "delete_item", item_id: id })), gone.length > 1 ? `Deleted ${gone.length} items` : undefined);
   }
+  const over = () => (S.sel && ["clips", "overlays"].includes(hitTrack()) ? S.sel : S.d.clips.length ? clipAt(S.t).id : null);
+  function paste() {
+    if (!S.copied || !find(S.copied)) return toast("Copy something on the timeline first.");
+    const was = new Set(everything(S.d).map((q) => q.id));
+    return edit({ op: "duplicate", item_id: S.copied, start: r3(S.t) }, "Pasted").then(() => { const now = everything(S.d).find((q) => !was.has(q.id)); if (now) { S.sel = now.id; S.also.clear(); draw(); } });
+  }
+  function pasteLook() {
+    const from = S.copied && find(S.copied);
+    if (!from || !["clips", "overlays"].includes(from.track)) return toast("Copy a clip or overlay first.");
+    const to = picked().filter((id) => id !== S.copied && ["clips", "overlays"].includes(find(id).track));
+    return to.length ? edit({ op: "copy_look", from_id: S.copied, to }, "Pasted the look") : toast("Select where the look should go.");
+  }
+  const layer = () => edit({ op: "add_adjustment", start: r3(Math.min(S.t, S.d.duration - 0.1)), end: r3(Math.min(S.d.duration, S.t + 4)), color: { preset: "cinematic" }, fade: 0.3 }).then(() => { const now = S.d.adjustments.at(-1); if (now) { S.sel = now.id; S.also.clear(); S.right = "edit"; draw(); } });
+
+  // Everything by name: commands, and every look and sound the studio knows.
+  function commands() {
+    const tool = (label, name, args, say) => () => own(label, name, args, say).catch((e) => toast(e.message, 6000)), out = [];
+    const add = (group, label, run) => out.push({ group, label, run });
+    for (const [k, label] of Object.entries({ split: "Split at playhead", left: "Trim left of playhead", right: "Trim right of playhead", delete: "Delete selection", gap: "Delete and leave a gap", copy: "Copy", paste: "Paste at playhead", look: "Paste look", layer: "Add adjustment layer", title: "Add title", marker: "Add marker", undo: "Undo", redo: "Redo", render: "Update picture", fit: "Show the whole edit", export: "Export", help: "Keyboard shortcuts" })) add("Command", label, DO[k]);
+    add("Command", "Make captions from speech", () => edit({ op: "generate_captions" }));
+    add("Command", "Bring in captions (SRT)", () => $("stSrt").click());
+    add("Command", "Judge the cut", () => { S.right = "check"; drawRight(); $("stJudge").click(); });
+    add("Command", "Add progress bar", tool("Adding the bar", "add_progress_bar", {}));
+    add("Command", "Close gaps", () => edit({ op: "close_gaps" }));
+    for (const title of root.querySelectorAll(".st-sec").length ? [...root.querySelectorAll(".st-sec")].map((x) => x.dataset.sec) : []) add("Create panel", title, () => { S.left = "create"; S.secs.add(title); drawLeft(); });
+    const target = (fn) => () => { const id = over(); return id ? fn(id) : toast("Add a clip first."); };
+    for (const k of Object.keys(C.fx)) add("Effect", word(k), target((id) => edit({ op: "add_fx", target_id: id, name: k, amount: 0.5 })));
+    for (const k of Object.keys(C.code_effects || {})) add("Special effect", word(k), tool("Applying", "code_effect", { preset: k, time: r3(Math.max(0, Math.min(S.t, S.d.duration - 0.05))), amount: 0.8 }));
+    for (const k of C.transitions) add("Transition into this clip", word(k), () => { const c = S.d.clips.length ? clipAt(S.t) : null; return c && c.index ? edit({ op: "set_transition", clip_id: c.id, type: k, duration: 0.5 }) : toast("Put the playhead in a later clip."); });
+    for (const k of LOOKS.slice(1)) add("Colour look", word(k), target((id) => (find(id).track === "clips" ? edit({ op: "set_color", clip_id: id, preset: k }) : toast("Colour looks go on clips."))));
+    for (const k of C.caption_looks) add("Caption look", word(k), () => edit({ op: "set_caption_style", preset: k }));
+    for (const k of Object.keys(C.styles)) add("Style for the whole edit", word(k), tool("Styling", "apply_style", { style: k }));
+    for (const k of Object.keys(C.moods)) add("Compose music", word(k), tool("Composing", "make_music", { mood: k }));
+    for (const k of Object.keys(C.sounds)) add("Sound effect", word(k), tool("Making the sound", "make_sound", { kind: k, start: r3(S.t) }));
+    for (const k of Object.keys(C.gags || {})) add("Joke", word(k), tool("Setting the joke", "add_gag", { gag: k, time: r3(S.t) }));
+    for (const k of Object.keys((S.plans || {}).reference_styles || {})) add("Edit like", word(k), tool("Matching the style", "match_reference", { style: k }));
+    return out;
+  }
+  let found = [], at = 0;
+  function drawFound() {
+    const q = $("stFindText").value.toLowerCase().split(/\s+/).filter(Boolean), score = (c) => (c.label.toLowerCase().startsWith(q[0] || "") ? 0 : 1);
+    found = S.commands.filter((c) => q.every((w) => `${c.label} ${c.group}`.toLowerCase().includes(w))).sort((a, b) => (q.length ? score(a) - score(b) : 0)).slice(0, 60);
+    at = clamp(at, 0, Math.max(0, found.length - 1));
+    $("stFindList").innerHTML = found.map((c, k) => `<button role="option" tabindex="-1" aria-selected="${k === at}" data-k="${k}" class="${k === at ? "on" : ""}"><span>${esc(c.label)}</span><small>${esc(c.group)}</small></button>`).join("") || `<p class="hint">Nothing by that name.</p>`;
+    const on = $("stFindList").querySelector(".on"); if (on) on.scrollIntoView({ block: "nearest" });
+  }
+  function choose(k) { const c = found[k]; $("stFindAll").close(); if (c) c.run(); }
+  $("stFindText").addEventListener("input", () => { at = 0; drawFound(); });
+  $("stFindAll").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { at += e.key === "ArrowDown" ? 1 : -1; drawFound(); } else if (e.key === "Enter") choose(at); else return;
+    e.preventDefault();
+  });
+  $("stFindList").addEventListener("click", (e) => { const b = e.target.closest("[data-k]"); if (b) choose(+b.dataset.k); });
+  for (const id of ["stFindAll", "stHelp"]) $(id).addEventListener("click", (e) => { if (e.target === $(id)) $(id).close(); });
+  $("stHelpClose").addEventListener("click", () => $("stHelp").close());
+  const HELP = [["Space", "Play or pause"], ["J K L", "Back, pause, faster"], ["← →", "One frame; with Shift one second"], ["↑ ↓", "Previous or next cut"], ["S", "Split"], ["Q W", "Trim left or right of the playhead"], ["Delete", "Delete and close the gap"], ["Shift Delete", "Delete and leave a gap"], ["Shift click", "Select several"], ["Ctrl A", "Select every clip"], ["Ctrl C, V", "Copy, paste at the playhead"], ["Ctrl Shift V", "Paste only the look"], ["Ctrl D", "Duplicate"], ["Ctrl Z, Y", "Undo, redo"], ["Ctrl K", "Find any command"], ["V R Y U", "Select, roll, slip, slide"], ["T", "Title"], ["A", "Adjustment layer"], ["M", "Marker"], ["N", "Snapping"], ["+ − \\", "Zoom in, out, show all"], ["I O", "Mark in and out in an opened source"]];
+
+  // Right click on the timeline
+  function closeMenu() { const m = document.querySelector(".st-menu"); if (m) m.remove(); }
+  $("stLanes").addEventListener("contextmenu", (e) => {
+    if (!S.d) return;
+    e.preventDefault(); closeMenu();
+    const el = e.target.closest(".st-item"), r = el && el.getBoundingClientRect(), x = e.clientX || (r ? r.left + 20 : 0), y = e.clientY || (r ? r.bottom : 0);
+    if (el && !picked().includes(el.dataset.id)) { S.sel = el.dataset.id; S.also.clear(); S.right = "edit"; draw(); }
+    if (!el) { S.sel = null; S.also.clear(); seek(atX(e)); draw(); }
+    const hit = S.sel && find(S.sel), clip = hit && hit.track === "clips", look = hit && ["clips", "overlays"].includes(hit.track), from = S.copied && find(S.copied);
+    const rows = el ? [["Copy", "Ctrl C", DO.copy, hit.track === "captions"], ["Duplicate", "Ctrl D", DO.twice, hit.track === "captions"], ["Paste look", "Ctrl Shift V", pasteLook, !look || !from || S.copied === S.sel], null,
+      ...(clip ? [["Split at playhead", "S", DO.split], ["Freeze the picture at the playhead", "", () => edit([{ op: "split_clip", at: r3(S.t) }, { op: "add_freeze_frame", media_id: hit.item.media_id, at: r3(hit.item.reverse ? hit.item.out - (S.t - hit.item.start) * hit.item.speed : hit.item.in + (S.t - hit.item.start) * hit.item.speed), duration: 1.5, index: hit.item.index + 1 }], "Froze the picture"), hit.item.kind !== "media" || S.t < hit.item.start + 0.1 || S.t > hit.item.end - 0.1], [hit.item.muted ? "Unmute" : "Mute", "", () => edit({ op: "set_clip", clip_id: S.sel, muted: !hit.item.muted }), !hit.item.media_id || !S.d.media[hit.item.media_id].has_audio], ["Look of this clip on every clip", "", () => edit({ op: "copy_look", from_id: S.sel, to: ["all"] }), S.d.clips.length < 2], null] : []),
+      ["Delete", "Delete", DO.delete], ...(clip ? [["Delete and leave a gap", "Shift Delete", DO.gap]] : [])]
+      : [["Paste here", "Ctrl V", paste, !from], ["Split here", "S", DO.split, !S.d.clips.length], ["Add title here", "T", DO.title, !S.d.clips.length], ["Add adjustment layer here", "A", layer, !S.d.clips.length], ["Add marker here", "M", marker], null, ["Close gaps", "", () => edit({ op: "close_gaps" }), !S.d.clips.length]];
+    const m = document.createElement("div"); m.className = "st-menu"; m.setAttribute("role", "menu");
+    m.innerHTML = rows.map((q, k) => (q ? `<button role="menuitem" data-k="${k}" ${q[3] ? "disabled" : ""}><span>${esc(q[0])}</span><kbd>${esc(q[1])}</kbd></button>` : "<hr>")).join("");
+    root.append(m);
+    m.style.left = `${Math.max(4, Math.min(x, innerWidth - m.offsetWidth - 6))}px`; m.style.top = `${Math.max(4, Math.min(y, innerHeight - m.offsetHeight - 6))}px`;
+    m.addEventListener("click", (ev) => { const b = ev.target.closest("[data-k]"); if (!b || b.disabled) return; closeMenu(); rows[+b.dataset.k][2](); });
+    m.addEventListener("keydown", (ev) => {
+      const all = [...m.querySelectorAll("button:not(:disabled)")], k = all.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown") all[(k + 1) % all.length].focus(); else if (ev.key === "ArrowUp") all[(k - 1 + all.length) % all.length].focus(); else if (ev.key === "Escape") closeMenu(); else return;
+      ev.preventDefault(); ev.stopPropagation();
+    });
+    const one = m.querySelector("button:not(:disabled)"); if (one) one.focus();
+  });
+  addEventListener("pointerdown", (e) => { if (!e.target.closest(".st-menu")) closeMenu(); }, true);
+  addEventListener("blur", closeMenu);
   function trimToPlayhead(side) {
     const c = clipAt(S.t); if (!c || S.t <= c.start + 0.02 || S.t >= c.end - 0.02) return toast("Put the playhead inside a clip.");
     if (c.kind !== "media") return toast("Drag the edge of a still to change its length.");
@@ -738,7 +930,12 @@
     unmark: () => { edit({ op: "delete_item", item_id: $("stMarker").dataset.id }); $("stMarker").classList.add("hidden"); },
     in: () => { S.source.a = Math.min(r3(srcVideo.currentTime), S.source.b - 0.1); showPreview(); }, out: () => { S.source.b = Math.max(r3(srcVideo.currentTime), S.source.a + 0.1); showPreview(); },
     srcinsert: () => { const s = S.source; closeSource(); addMedia(s.mid, "insert", S.t, s.a, s.b); }, srcoverlay: () => { const s = S.source; closeSource(); addMedia(s.mid, "overlay", S.t, s.a, s.b); }, srcclose: closeSource,
-    export: () => $("stExport").showModal(),
+    export: () => $("stExport").showModal(), layer, paste, look: pasteLook,
+    copy: () => { const hit = S.sel && find(S.sel); if (!hit) return toast("Select something first."); if (hit.track === "captions") return toast("Captions belong to the speech and cannot be copied."); S.copied = S.sel; toast(`Copied ${name(hit.track, hit.item)}`); },
+    twice: () => { const hit = S.sel && find(S.sel); if (!hit || hit.track === "captions") return; const end = span(hit.track, hit.item)[1]; return edit({ op: "duplicate", item_id: S.sel, ...(hit.track !== "clips" && end >= S.d.duration - 0.05 ? { start: hit.item.start } : {}) }, "Duplicated"); },
+    all: () => { S.sel = S.d.clips.length ? S.d.clips[0].id : null; S.also = new Set(S.d.clips.slice(1).map((c) => c.id)); S.right = "edit"; draw(); },
+    find: () => { if (!S.plans) loadPlans(); S.commands = commands(); $("stFindText").value = ""; at = 0; $("stFindAll").showModal(); drawFound(); $("stFindText").focus(); },
+    help: () => { $("stHelpList").innerHTML = HELP.map(([k, v]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(v)}</dd>`).join(""); $("stHelp").showModal(); },
   };
   root.addEventListener("click", (e) => {
     const b = e.target.closest("[data-cmd],[data-tool],[data-left],[data-right]"); if (!b) return;
@@ -752,22 +949,22 @@
     root.querySelector("[data-cmd=snap]").classList.toggle("active", S.snap);
     root.querySelector("[data-cmd=undo]").disabled = !S.d || !S.d.can_undo;
     root.querySelector("[data-cmd=redo]").disabled = !S.d || !S.d.can_redo;
-    root.querySelectorAll(".st-tools [data-cmd=split],.st-tools [data-cmd=left],.st-tools [data-cmd=right],.st-tools [data-cmd=title],.st-tools [data-cmd=export]").forEach((b) => { b.disabled = !S.d || !S.d.clips.length; });
+    root.querySelectorAll(".st-tools [data-cmd=split],.st-tools [data-cmd=left],.st-tools [data-cmd=right],.st-tools [data-cmd=title],.st-tools [data-cmd=layer],.st-tools [data-cmd=find],.st-tools [data-cmd=export]").forEach((b) => { b.disabled = !S.d || !S.d.clips.length; });
   }
-  const KEYS = { s: "split", q: "left", w: "right", m: "marker", n: "snap", t: "title", delete: "delete", backspace: "delete" }, TOOLS = { v: "select", r: "roll", y: "slip", u: "slide" };
+  const KEYS = { s: "split", q: "left", w: "right", m: "marker", n: "snap", t: "title", a: "layer", "?": "help", delete: "delete", backspace: "delete" }, TOOLS = { v: "select", r: "roll", y: "slip", u: "slide" };
   window.addEventListener("keydown", (e) => {
-    if (!root.classList.contains("active") || e.target.closest("input,textarea,select,dialog,[contenteditable]") || !S.d) return;
+    if (!root.classList.contains("active") || e.target.closest("input,textarea,select,dialog,[contenteditable],.st-menu") || !S.d) return;
     if (e.altKey) return;
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey, frame = 1 / S.d.output.fps, now = S.source ? srcVideo.currentTime : S.t;
     let hit = true;
-    if (ctrl) { if (k === "z") DO[e.shiftKey ? "redo" : "undo"](); else if (k === "y") DO.redo(); else hit = false; }
+    if (ctrl) { if (k === "z") DO[e.shiftKey ? "redo" : "undo"](); else if (k === "y") DO.redo(); else if (k === "k") DO.find(); else if (k === "c") DO.copy(); else if (k === "v") DO[e.shiftKey ? "look" : "paste"](); else if (k === "d") DO.twice(); else if (k === "a") DO.all(); else hit = false; }
     else if (S.source && k === "i") DO.in(); else if (S.source && k === "o") DO.out(); else if (S.source && k === "escape") closeSource();
     else if (k === " ") { if (e.target.closest("button")) e.target.blur(); play(); } else if (k === "k") player().pause();
     else if (k === "l") { const v = player(); play(v.paused ? 1.0001 : Math.min(4, Math.round(v.playbackRate) * 2)); } else if (k === "j") seek(now - 1);
     else if (k === "arrowleft") seek(now - (e.shiftKey ? 1 : frame)); else if (k === "arrowright") seek(now + (e.shiftKey ? 1 : frame));
     else if (k === "arrowup") jump(-1); else if (k === "arrowdown") jump(1); else if (k === "home") seek(0); else if (k === "end") seek(S.d.duration);
     else if (k === "+" || k === "=") zoom(S.px * 1.4); else if (k === "-") zoom(S.px / 1.4); else if (k === "\\") fitAll();
-    else if (k === "escape") { S.sel = null; S.cut = null; draw(); }
+    else if (k === "escape") { S.sel = null; S.also.clear(); S.cut = null; draw(); }
     else if (k === "enter" && e.target.closest(".st-item")) { S.sel = e.target.closest(".st-item").dataset.id; draw(); }
     else if (k === "delete" && e.shiftKey) DO.gap(); else if (KEYS[k]) DO[KEYS[k]](); else if (TOOLS[k]) { S.tool = TOOLS[k]; drawTools(); } else hit = false;
     e.stopPropagation(); // the older Editor tab listens too and must not react
@@ -795,7 +992,7 @@
   function draw() { drawLeft(); drawRight(); drawTimeline(); drawTools(); tick(true); }
   async function open(pid) {
     closeSource();
-    Object.assign(S, { pid, d: null, sel: null, t: 0, words: null, cut: null, scope: null, check: null, waves: {}, picked: null });
+    Object.assign(S, { pid, d: null, sel: null, also: new Set(), copied: null, review: null, learned: "", t: 0, words: null, cut: null, scope: null, check: null, waves: {}, picked: null });
     localStorage.setItem("studioProject", pid);
     if (!C.shapes.length) C = await get("catalog");
     await refresh(true); fitAll();

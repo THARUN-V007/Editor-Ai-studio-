@@ -472,6 +472,7 @@
           <button class="btn sm" data-cmd="srcinsert">Insert</button><button class="btn sm ghost" data-cmd="srcoverlay">Overlay</button><button class="btn sm ghost" data-cmd="srcclose" title="Esc">Back to edit</button>
         </span>
         <span id="stMarker" class="row gap hidden"><span id="stMarkerText" class="hint"></span><button class="btn sm ghost" data-cmd="unmark">Remove marker</button></span>
+        <span id="stBusy" class="hint" role="status" style="margin-left:auto"></span>
       </div>
     </section>
     <section class="st-pane" aria-label="Settings for the selection">
@@ -483,13 +484,17 @@
       <button class="btn sm ghost" data-cmd="undo" title="Ctrl+Z">Undo</button><button class="btn sm ghost" data-cmd="redo" title="Ctrl+Shift+Z">Redo</button><span class="sep"></span>
       <button class="btn sm ghost" data-tool="select" title="Select, move and trim">Select<kbd>V</kbd></button><button class="btn sm ghost" data-tool="roll" title="Move the cut between two clips; the length stays">Roll<kbd>R</kbd></button><button class="btn sm ghost" data-tool="slip" title="Show a different part of the clip; its place stays">Slip<kbd>Y</kbd></button><button class="btn sm ghost" data-tool="slide" title="Move the clip between its neighbours">Slide<kbd>U</kbd></button><span class="sep"></span>
       <button class="btn sm ghost" data-cmd="split">Split<kbd>S</kbd></button><button class="btn sm ghost" data-cmd="left" title="Cut away everything in this clip before the playhead">Trim left<kbd>Q</kbd></button><button class="btn sm ghost" data-cmd="right" title="Cut away everything in this clip after the playhead">Trim right<kbd>W</kbd></button>
-      <button class="btn sm ghost" data-cmd="title">Title<kbd>T</kbd></button><button class="btn sm ghost" data-cmd="marker">Marker<kbd>M</kbd></button><button class="btn sm ghost" data-cmd="snap">Snap<kbd>N</kbd></button>
-      <span class="grow"></span><span id="stBusy" class="hint" role="status"></span>
+      <button class="btn sm ghost" data-cmd="title">Title<kbd>T</kbd></button><button class="btn sm ghost" data-cmd="layer" title="Colour and effects over everything here, across cuts">Adjustment<kbd>A</kbd></button><button class="btn sm ghost" data-cmd="marker">Marker<kbd>M</kbd></button><button class="btn sm ghost" data-cmd="snap">Snap<kbd>N</kbd></button>
+      <button class="btn sm ghost" data-cmd="find" title="Find any command, effect, sound or style">Find<kbd>Ctrl K</kbd></button>
+      <span class="grow"></span>
       <label class="row gap hint" title="Update the picture after each of your changes"><input id="stAuto" type="checkbox" checked style="width:auto" />Auto</label><button class="btn sm ghost" data-cmd="render">Update picture</button><span class="sep"></span>
       <button class="btn sm ghost" data-cmd="fit" title="Show the whole edit (\)">Fit</button><input id="stZoom" type="range" min="1" max="8.6" step="0.05" value="6" aria-label="Timeline zoom" />
-      <button class="btn sm" data-cmd="export">Export</button>
+      <button class="btn sm" data-cmd="export">Export</button><button class="btn sm ghost" data-cmd="help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     </section>
     <section class="st-timeline" aria-label="Timeline"><div id="stHeads" class="st-heads"></div><div id="stScroll" class="st-scroll"><div id="stLanes" class="st-lanes"></div></div></section>
+    <dialog id="stFindAll" class="card st-palette" aria-label="Find a command"><input id="stFindText" type="search" placeholder="Type a command, effect, sound, transition or style" aria-label="Find a command" aria-controls="stFindList" autocomplete="off" /><div id="stFindList" role="listbox"></div></dialog>
+    <dialog id="stHelp" class="card st-help" aria-label="Keyboard shortcuts"><div class="row gap" style="justify-content:space-between"><strong>Keyboard shortcuts</strong><button class="btn sm ghost" id="stHelpClose">Close</button></div><dl id="stHelpList"></dl></dialog>
+    <input id="stSrt" type="file" class="hidden" accept=".srt,.vtt" />
     <dialog id="stExport" class="card" style="color:var(--text);width:420px">
       <form id="stExportForm" class="stack">
         <h3>Export</h3>
