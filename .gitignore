@@ -11,6 +11,7 @@ venv/
 !.env.example
 /config/local_tools.json
 /config/storage_settings.json
+/config/agent_keys.*
 
 # Node / Remotion dependencies & build artifacts
 node_modules/

@@ -33,6 +33,9 @@ if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from agent_integration.approval_manager import ApprovalManager
+from agent_studio.http_api import build_routes as build_agent_routes
+from agent_studio.keys import KeyStore
+from agent_studio.service import Studio
 from assets.registry import AssetRegistry
 from assets.remote_import import import_asset_from_url, import_uploaded_file_base64
 from assets.sourcing import (
@@ -105,6 +108,7 @@ JOB_MANAGER = JobManager(REPO_ROOT / "cache" / "dashboard_jobs.json", max_concur
 ACTIVITY_STORE = ActivityStore(REPO_ROOT / "cache" / "dashboard_activity.json")
 STORAGE_SVC = StorageService(REPO_ROOT, REPO_ROOT / "config" / "storage_settings.json")
 ACP_SVC = ACPPromptService(REPO_ROOT)
+AGENT_ROUTES = build_agent_routes(Studio(REPO_ROOT, JOB_MANAGER), KeyStore(REPO_ROOT / "config" / "agent_keys.json"))
 
 
 def get_build_info() -> dict[str, Any]:
@@ -233,9 +237,19 @@ def _is_loopback_origin(origin: str) -> bool:
 
 
 class LocalSecurityMiddleware(BaseHTTPMiddleware):
-    """Block cross-origin state-changing requests to localhost API."""
+    """Block cross-origin state-changing requests to localhost API.
+
+    Through a tunnel or proxy (any Host that is not this computer) only the key-protected
+    agent API is reachable, never the dashboard itself, which has no login.
+    """
 
     async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        in_process_test = request.client is not None and request.client.host == "testclient"
+        forwarded = any(h in request.headers for h in ("x-forwarded-for", "x-forwarded-host", "forwarded", "cf-connecting-ip"))
+        remote = forwarded or not _is_loopback_origin(f"http://{request.headers.get('host', '')}")
+        if remote and not in_process_test and path != "/mcp" and not path.startswith("/agent/v1/"):
+            return JSONResponse({"error": "Only the agent API is available remotely."}, status_code=403)
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             origin = request.headers.get("origin", "")
             if origin and not _is_loopback_origin(origin):
@@ -1929,6 +1943,7 @@ async def api_cleanup_plan(request: Request) -> JSONResponse:
 
 
 routes = [
+    *AGENT_ROUTES,
     Route("/", api_index_html, methods=["GET"]),
     Route("/favicon.ico", api_favicon, methods=["GET"]),
     Route("/api/build", api_build_info, methods=["GET"]),

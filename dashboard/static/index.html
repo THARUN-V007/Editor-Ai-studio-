@@ -20,6 +20,7 @@
       <button class="nav-tab" data-tab="assets">Assets</button>
       <button class="nav-tab" data-tab="references">References</button>
       <button class="nav-tab" data-tab="projects">Projects</button>
+      <button class="nav-tab" data-tab="agents">AI Access</button>
       <button class="nav-tab" data-tab="settings">Settings &amp; Storage</button>
     </nav>
 
@@ -446,6 +447,38 @@
   </main>
 
   <!-- WORKSPACE E: SETTINGS & STORAGE -->
+  <main id="tab-agents" class="view page-view">
+    <div class="page-header">
+      <div>
+        <h2>AI Access</h2>
+        <p class="hint">Let another AI edit videos here through MCP or REST. Every edit it makes can be undone, and original footage is never changed.</p>
+      </div>
+    </div>
+    <div class="two-col">
+      <section class="card">
+        <h3>Create an API key</h3>
+        <form id="agentKeyForm" class="stack">
+          <label class="hint" for="agentKeyName">Which AI is this for?</label>
+          <input id="agentKeyName" required maxlength="60" placeholder="e.g. Claude, my n8n agent" />
+          <div id="agentKeyScopes" class="stack"></div>
+          <label class="hint" for="agentKeyProjects">Limit to project ids (optional, comma separated)</label>
+          <input id="agentKeyProjects" placeholder="All projects" />
+          <label class="hint" for="agentKeyDays">Expires after (days, optional)</label>
+          <input id="agentKeyDays" type="number" min="1" max="3650" placeholder="Never" />
+          <button class="btn" type="submit">Create key</button>
+        </form>
+      </section>
+      <section class="card">
+        <h3>Connect</h3>
+        <div id="agentConnect" class="stack"></div>
+      </section>
+    </div>
+    <section class="card" style="margin-top:12px">
+      <h3>Keys</h3>
+      <div id="agentKeyList" class="stack"></div>
+    </section>
+  </main>
+
   <main id="tab-settings" class="view page-view">
     <div class="page-header">
       <div>
