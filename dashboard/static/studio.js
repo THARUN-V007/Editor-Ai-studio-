@@ -227,8 +227,18 @@
         <div class="st-script">${w.map((x, k) => `<span data-w="${k}" class="${k >= a && k <= b ? "on" : ""}">${esc(x.text)}</span>${w[k + 1] && w[k + 1].start - x.end > 0.6 ? `<i title="Pause">${(w[k + 1].start - x.end).toFixed(1)}s</i>` : " "}`).join("")}</div>
         <button class="btn sm" id="stCutWords" ${S.cut ? "" : "disabled"}>Cut selected words</button>` : `<p class="hint">Nothing has been transcribed yet.</p><button class="btn sm" id="stTranscribe">Transcribe footage</button>`;
     } else if (S.left === "create") {
-      const text = $("stSay") ? $("stSay").value : "";
-      box.innerHTML = `<strong>Shapes</strong><div class="st-shapes">${C.shapes.map((k) => `<button class="btn sm ghost" data-shape="${k}">${esc(word(k))}</button>`).join("")}</div>
+      const text = $("stSay") ? $("stSay").value : "", kept = (id, other = "") => ($(id) ? $(id).value : other);
+      const list = (id, label, map, val) => `<select id="${id}" aria-label="${label}">${Object.entries(map).map(([k, about]) => `<option value="${esc(k)}" title="${esc(about)}" ${k === val ? "selected" : ""}>${esc(word(k))}</option>`).join("")}</select>`;
+      const kind = kept("stGraphic", "counter"), g = C.graphics[kind] || { about: "", fields: [] };
+      const rowsHint = { pairs: "One per line: name, number", lines: "One per line", messages: "One message per line. Start yours with >" }[g.fields.find((f) => ["pairs", "lines", "messages"].includes(f))];
+      box.innerHTML = `<strong>Style for the whole edit</strong><div class="row gap">${list("stStyle", "Style", C.styles, kept("stStyle", "clean"))}<button class="btn sm" id="stApplyStyle">Apply</button><button class="btn sm ghost" id="stNoStyle">Take off</button></div><p class="hint" id="stStyleAbout">${esc(C.styles[kept("stStyle", "clean")] || "")}</p>
+        <strong>Music</strong><div class="row gap">${list("stMood", "Mood", C.moods, kept("stMood", "calm"))}<button class="btn sm" id="stCompose">Compose</button><button class="btn sm ghost" id="stBeat" title="Move cuts onto the nearest beat">Cuts to beat</button></div><p class="hint">Made here to the exact length, free to use.</p>
+        <strong>Sound effect</strong><div class="row gap">${list("stFxSound", "Sound effect", C.sounds, kept("stFxSound", "whoosh"))}<button class="btn sm" id="stAddSound">Add at playhead</button></div>
+        <strong>Animated graphic</strong><div class="stack"><div class="row gap">${list("stGraphic", "Graphic", Object.fromEntries(Object.entries(C.graphics).map(([k, v]) => [k, v.about])), kind)}<button class="btn sm" id="stAddGraphic">Add at playhead</button></div><p class="hint">${esc(g.about)}</p>
+          ${g.fields.includes("title") ? `<input id="stGTitle" aria-label="Title" placeholder="Title" value="${esc(kept("stGTitle"))}">` : ""}${g.fields.includes("value") ? `<input id="stGValue" type="number" aria-label="Number" placeholder="Number" value="${esc(kept("stGValue", "100"))}">` : ""}
+          ${g.fields.includes("text") ? `<textarea id="stGText" rows="3" aria-label="Text" placeholder="Text">${esc(kept("stGText"))}</textarea>` : ""}${rowsHint ? `<textarea id="stGItems" rows="4" aria-label="Rows" placeholder="${rowsHint}">${esc(kept("stGItems"))}</textarea>` : ""}</div>
+        <strong>To share</strong><div class="row gap"><button class="btn sm ghost" id="stThumb">Thumbnail from this frame</button><button class="btn sm ghost" id="stShorts">Find Shorts</button></div><div id="stIdeas" class="stack"></div>
+        <strong>Shapes</strong><div class="st-shapes">${C.shapes.map((k) => `<button class="btn sm ghost" data-shape="${k}">${esc(word(k))}</button>`).join("")}</div>
         <div class="row gap"><label class="hint" for="stInk">Colour</label><input id="stInk" type="color" value="${esc(S.ink || "#ffd84d")}"></div><p class="hint">Placed at the playhead for three seconds.</p>
         <strong>Voice-over</strong><textarea id="stSay" rows="4" aria-label="Voice-over text" placeholder="Type what the voice should say">${esc(text)}</textarea><button class="btn sm" id="stSpeak">Speak it at the playhead</button><p class="hint">Uses the voice built into Windows. Nothing is uploaded.</p>`;
     } else {
@@ -269,6 +279,24 @@
         return loadWords();
       }
       if (t.dataset.shape) { S.ink = $("stInk").value; await call("add_shape", { project_id: S.pid, shape: t.dataset.shape, color: S.ink, start: r3(S.t), duration: r3(clamp(S.d.duration - S.t, 0.1, 3)) }); await refresh(true); return autoRender(); }
+      const own = async (label, tool, args, say) => { const r = await wait(tool, { project_id: S.pid, ...args }, label); await refresh(true); if (say) toast(say(r), 5000); autoRender(); return r; };
+      if (t.id === "stApplyStyle" || t.id === "stNoStyle") return await own("Styling", "apply_style", { style: t.id === "stNoStyle" ? "none" : $("stStyle").value }, (r) => (t.id === "stNoStyle" ? "Style taken off." : `Style applied: ${r.camera_moves} camera moves, ${r.transitions} transitions.`));
+      if (t.id === "stCompose") return await own("Composing", "make_music", { mood: $("stMood").value });
+      if (t.id === "stBeat") return await own("Finding the beat", "sync_to_beat", {}, (r) => `Moved ${r.cuts_moved} cuts onto the beat, left ${r.cuts_left}.`);
+      if (t.id === "stAddSound") { await call("make_sound", { project_id: S.pid, kind: $("stFxSound").value, start: r3(S.t) }); await refresh(true); return autoRender(); }
+      if (t.id === "stAddGraphic") {
+        const kind = $("stGraphic").value, rows = $("stGItems") ? $("stGItems").value.split("\n").filter((x) => x.trim()) : [], hasValue = C.graphics[kind].fields.includes("pairs");
+        const items = rows.map((x) => { const at = x.lastIndexOf(","); return kind === "chat" ? { label: x.replace(/^\s*>\s*/, ""), me: /^\s*>/.test(x) } : hasValue && at > 0 && x.slice(at + 1).trim() && !isNaN(+x.slice(at + 1)) ? { label: x.slice(0, at).trim(), value: +x.slice(at + 1) } : { label: x.trim() }; });
+        return await own("Drawing", "make_graphic", { kind, start: r3(S.t), duration: r3(clamp(S.d.duration - S.t, 1, 4)), ...($("stGTitle") ? { title: $("stGTitle").value } : {}), ...($("stGText") ? { text: $("stGText").value } : {}), ...($("stGValue") && $("stGValue").value !== "" ? { value: +$("stGValue").value } : {}), ...(items.length ? { items } : {}) });
+      }
+      if (t.id === "stThumb") { busy("Making the thumbnail"); let r; try { r = await call("make_thumbnail", { project_id: S.pid, time: r3(Math.min(S.t, S.d.duration - 0.05)) }); } finally { busy(""); } toast(`Saved ${r.file}`, 6000); return refresh(true); }
+      if (t.id === "stShorts") {
+        const r = await call("make_shorts", { project_id: S.pid });
+        $("stIdeas").innerHTML = r.suggestions.map((q) => `<button class="st-rev" data-short="${esc(JSON.stringify([q.start, q.end]))}">${esc(q.text)}<small>${short(q.start)} to ${short(q.end)}. Click to make this Short.</small></button>`).join("") || `<p class="hint">${esc(r.next)}</p>`;
+        return;
+      }
+      const idea = t.closest("[data-short]");
+      if (idea) { const [start, end] = JSON.parse(idea.dataset.short), r = await wait("make_shorts", { project_id: S.pid, ranges: [{ start, end }] }, "Making the Short"); return toast(`Made ${r.shorts[0].project_id}. Open it from the project list.`, 6000); }
       if (t.id === "stSpeak") {
         const text = $("stSay").value.trim(); if (!text) return toast("Type something first.");
         busy("Speaking"); let v; try { v = await call("make_voiceover", { project_id: S.pid, text }); } finally { busy(""); }
@@ -284,6 +312,7 @@
     } catch (err) { toast(err.message, 6000); }
   });
   $("stLeft").addEventListener("dblclick", (e) => { const c = e.target.closest(".st-media"); if (c) openSource(c.dataset.mid); });
+  $("stLeft").addEventListener("change", (e) => { if (["stStyle", "stGraphic"].includes(e.target.id)) drawLeft(); });
   $("stLeft").addEventListener("input", (e) => { if (e.target.id === "stFind") drawLeft(); });
   $("stLeft").addEventListener("keydown", async (e) => {
     if (e.target.id !== "stFind" || e.key !== "Enter" || !e.target.value.trim()) return;
@@ -308,7 +337,7 @@
   const tick2 = (key, label, val) => `<label>${label}</label><input class="wide" type="checkbox" data-k="${key}" aria-label="${label}" ${val ? "checked" : ""}>`;
   const field = (key, label, type, val) => `<label>${label}</label><input class="wide" type="${type}" data-k="${key}" aria-label="${label}" value="${esc(val)}">`;
   const part = (title, group, inner, open) => `<details ${open ? "open" : ""} data-part="${group}"><summary>${title}</summary><div class="st-form" data-group="${group}">${inner}</div></details>`;
-  let C = { fx: {}, enter: ["none"], loops: ["none"], blends: ["normal"], transitions: ["fade"], animations: ["none"], shapes: [] };
+  let C = { fx: {}, enter: ["none"], loops: ["none"], blends: ["normal"], transitions: ["fade"], animations: ["none"], shapes: [], styles: {}, moods: {}, sounds: {}, graphics: {}, caption_looks: [] };
   const word = (k) => { if (["vhs", "crt", "ascii"].includes(k)) return k.toUpperCase(); const t = String(k).replaceAll("_", " "); return t[0].toUpperCase() + t.slice(1); };
   const named = (list) => list.map((k) => [k, word(k)]);
   const LOOKS = ["none", "natural", "warm", "cool", "cinematic", "vivid", "moody"];
@@ -355,7 +384,7 @@
       html = part("Format", "output", pick("size", "Shape", [["", `${o.width} x ${o.height}`], ["1920x1080", "Wide 16:9"], ["1080x1920", "Vertical 9:16"], ["1080x1080", "Square"], ["1080x1350", "Portrait 4:5"], ["3840x2160", "4K wide"]], "") + pick("fps", "Frame rate", [...new Set([24, 25, 30, 50, 60, o.fps])], o.fps) + field("background", "Background", "color", o.background), isOpen("output", true))
         + part("Mix", "master", pick("target_lufs", "Loudness", [[-14, "YouTube, -14"], [-16, "Podcast, -16"], [-23, "Broadcast, -23"], ...([-14, -16, -23].includes(d.master.target_lufs) ? [] : [[d.master.target_lufs, d.master.target_lufs]])], d.master.target_lufs) + range("duck_db", "Duck music", 0, 30, 1, d.master.duck_db)
           + [["speech", "Speech"], ["music", "Music"], ["effects", "Effects"]].map(([k, n]) => range(`bus:${k}`, n, -30, 12, 0.5, (buses[k] || {}).volume_db || 0)).join(""), isOpen("master", true))
-        + part("Caption style", "captions", field("size", "Size", "number", d.caption_style.size) + field("color", "Colour", "color", d.caption_style.color) + field("highlight", "Spoken word", "color", d.caption_style.highlight || "#ffd84d") + range("y", "Height", 0.05, 0.95, 0.01, d.caption_style.y) + pick("animation", "Animation", named(["none", "fade", "pop", "slide_up", "slide_left"]), d.caption_style.animation) + tick2("uppercase", "Capitals", d.caption_style.uppercase) + tick2("box", "Box", d.caption_style.box) + `<button class="btn sm ghost all" data-do="captions">Make captions from speech</button>`, isOpen("captions", false))
+        + part("Caption style", "captions", pick("preset", "Look", [["", "Choose a look"], ...named(C.caption_looks)], "") + field("size", "Size", "number", d.caption_style.size) + field("color", "Colour", "color", d.caption_style.color) + field("highlight", "Spoken word", "color", d.caption_style.highlight || "#ffd84d") + range("y", "Height", 0.05, 0.95, 0.01, d.caption_style.y) + pick("animation", "Animation", named(["none", "fade", "pop", "slide_up", "slide_left"]), d.caption_style.animation) + tick2("uppercase", "Capitals", d.caption_style.uppercase) + tick2("box", "Box", d.caption_style.box) + `<button class="btn sm ghost all" data-do="captions">Make captions from speech</button>`, isOpen("captions", false))
         + `<p class="hint">Select something on the timeline to change it.</p>`;
     } else {
       const { track, item: i } = hit, m = i.media_id ? d.media[i.media_id] : null;
@@ -393,6 +422,7 @@
     const one = { [key]: v };
     if (group === "output") { if (key === "size") { const [w, h] = v.split("x").map(Number); return w && edit({ op: "set_output", width: w, height: h }); } return edit({ op: "set_output", [key]: key === "fps" ? +v : v }); }
     if (group === "master") { if (key.startsWith("bus:")) { const was = ((S.d.master.buses || {})[key.slice(4)]) || {}; return edit({ op: "set_audio", target_id: key, ...was, volume_db: v }); } return edit({ op: "set_master", [key]: +v }); }
+    if (group === "captions" && key === "preset" && !v) return;
     if (group === "captions") return edit({ op: "set_caption_style", [key]: key === "size" ? +v : v });
     if (group === "item" || group === "itemsound") return edit({ op: "update_item", item_id: i.id, ...one });
     if (group === "look") {
@@ -522,7 +552,7 @@
         if (m && m.has_audio && (r.track === "audio" || r.track === "clips") && w > 12) inner += `<canvas data-wave="${i.id}" height="${r.track === "audio" ? 28 : 20}" style="height:${r.track === "audio" ? "100%" : "20px"}"></canvas>`;
         if (r.track === "clips" && i.transition) inner += `<div class="tr" style="width:${i.transition.duration * S.px}px"></div>`;
         for (const k of i.keys || i.volume_keys || i.zoom || []) inner += `<span class="kf" style="left:${k.t * S.px}px"></span>`;
-        const tags = [i.speed && i.speed !== 1 ? `${i.speed}x` : "", i.reverse ? "reversed" : "", i.audio_lead || i.audio_lag ? "J/L" : "", i.color ? "graded" : ""].filter(Boolean).join(" ");
+        const tags = [i.speed && i.speed !== 1 ? `${i.speed}x` : "", i.reverse ? "reversed" : "", i.audio_lead || i.audio_lag ? "J/L" : "", i.color && typeof i.color === "object" && Object.keys(i.color).length ? "graded" : ""].filter(Boolean).join(" ");
         html += `<div class="st-item ${i.id === S.sel ? "on" : ""} ${S.fresh && S.fresh.has(i.id) ? "fresh" : ""} ${(i.muted && r.track === "audio") || d.hidden_tracks.includes(r.track) ? "dim" : ""}" tabindex="0" data-id="${i.id}" style="left:${a * S.px}px;width:${w}px;--c:${CLIP[r.track]}" title="${esc(name(r.track, i))}">${inner}${w > 26 ? `<span class="lbl">${esc(name(r.track, i))}${tags ? ` · ${tags}` : ""}</span>` : ""}${r.track === "captions" ? "" : '<div class="grip" style="left:0" data-edge="in"></div><div class="grip" style="right:0" data-edge="out"></div>'}</div>`;
       }
       html += d.locks.filter((l) => l.tracks.includes(r.track)).map((l) => `<div class="st-lockzone" style="left:${(l.start || 0) * S.px}px;width:${((l.end ?? d.duration) - (l.start || 0)) * S.px}px"></div>`).join("") + "</div>";

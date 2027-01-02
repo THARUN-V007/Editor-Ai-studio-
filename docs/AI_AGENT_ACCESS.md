@@ -54,7 +54,26 @@ Create keys in the **AI Access** tab or with `python scripts/agent_keys.py creat
 | `match_color` | Making shots from different cameras look alike |
 | `make_version` | Rebuilding an edit as a Short, a square post or a wide video |
 
+| `apply_style` | Giving the whole edit one look: colour, camera moves, transitions, captions, music and sound effects, in 10 styles. `none` takes it off again |
+| `sync_to_beat` | Nudging cuts onto the music's beats, and pulses, flashes or shakes on them |
+| `make_shorts` | Finding passages that stand alone and turning the chosen ones into reframed, captioned Shorts |
+| `track_object` | Keyframing by hand: pins a title or picture to something that moves, or covers a face or number plate |
+
 Each result is made of ordinary edits, so the AI can inspect, adjust or undo it. Pauses where something happens on screen are kept and reported, never cut for silence alone.
+
+## Making what is not in the footage
+
+Everything here is made on this computer, without AI models or downloads, and is free to use.
+
+| Tool | What it makes |
+| :--- | :--- |
+| `make_music` | Background music in 12 moods, composed to the exact length with a real ending. Returns its beats and sections |
+| `make_sound` | 26 sound effects: whoosh, riser, impact, pop, ding, typing, rain and more |
+| `make_graphic` | 16 animated graphics: charts, counters, countdowns, checklists, chats, typed code, lower thirds, quotes, confetti, snow |
+| `split_screen` | 2 to 9 shots at once in 10 layouts |
+| `pop_words` | Key words shown large at the moment they are spoken |
+| `add_shape`, `make_voiceover` | Shapes, and narration in a Windows voice |
+| `make_thumbnail`, `export_gif` | A graded still with large words, and a short GIF |
 
 ## What the AI can do
 
@@ -62,11 +81,11 @@ Each result is made of ordinary edits, so the AI can inspect, adjust or undo it.
 | :--- | :--- |
 | See and hear | `view_media_frames`, `analyze_media` (pauses, shot changes, loudness, beats), `transcribe_media`, `set_transcript` |
 | Cut | `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `remove_range`, `remove_source_ranges`, `suggest_pause_cuts` |
-| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 58 transitions, colour grade and LUTs, colour wheels, curves, skin and hue isolation, 35 creative effects (`add_fx`), blurred regions that stay on what they hide in every shape |
+| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 58 transitions, colour grade and LUTs, colour wheels, curves, skin and hue isolation, 35 creative effects (`add_fx`), regions hidden by blur, pixels or black that stay on what they hide in every shape, and small still marks erased |
 | Precise trims | `roll_edit`, `slip_clip`, `slide_clip`, `split_edit` (J and L cuts), `rate_stretch`, `overwrite`, `speed_ramp`, `close_gaps`, `push_items` |
 | Layers | B-roll, picture-in-picture, logos, green screen, shapes, masks, 23 blend modes, corner pin, crop, keyframes, motion presets, titles by letter, word or line |
 | Sound | voice clean-up, looping music that dips under speech, sound effects, voice-over (recorded, or spoken by Windows), volume keyframes, EQ, compression, pitch, bus faders, room tone, loudness target |
-| Captions | word-by-word highlight, built from the transcript to match the current cut, plus `.srt` on export |
+| Captions | word-by-word highlight in 8 looks, built from the transcript to match the current cut, plus `.srt` on export |
 | Check | `render_preview`, `view_timeline_frames`, `view_scopes`, `find_moments`, `compare_revisions`, `check_edit` (with story notes) |
 | Keep promises | `lock` a track or a time range, `dry_run`, markers for setups and payoffs |
 | Manage media | bins, tags, licences, `search_media`, `make_proxies`, `relink_media`, `nest_project` |
@@ -81,7 +100,7 @@ To watch the results yourself, open the **AI Access** tab: **AI edits** lists ev
 
 The **Studio** tab is a timeline editor for the same projects. You and an AI see one timeline, one history and the same rules, and an AI's edits appear while you watch.
 
-- Left: footage, script, shapes and voice-over, history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
+- Left: footage, script, things to create (styles, music, sounds, graphics, Shorts, thumbnails, shapes, voice-over), history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
 - Keys: `Space` play, `J K L`, arrows step, `S` split, `Q` / `W` trim to the playhead, `V R Y U` select, roll, slip, slide, `Delete` ripple, `Shift+Delete` leave a gap, `M` marker, `T` title, `N` snap, `I` / `O` in the source monitor, `+ - \` zoom, `Ctrl+Z`.
 - **Lock** on a track also stops AIs: only you can open a lock you made.
 
@@ -107,7 +126,10 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 - `transcribe_media` needs a Whisper model under `models/`. Without one, the AI supplies the transcript through `set_transcript`.
 - Remotion templates are not available to AIs yet; titles and captions are drawn by FFmpeg.
 - Edits sent to other programs carry cuts, speeds, levels, dissolves and markers, not grades, titles or effects; the tool lists what was left behind. The XML has been checked for structure but not opened in Premiere or Resolve. AAF is not supported.
-- Not available, because they need AI models that are not installed: dubbing, lip-sync, music generation, removing a background without a green screen, tracking masks, and searching pictures by description. Lottie files, pixel sorting and colour management beyond Rec. 709 are also missing.
+- Not available, because they need AI models that are not installed: dubbing, lip-sync, removing a background without a green screen, tracking masks, and searching pictures by description. Lottie files, pixel sorting and colour management beyond Rec. 709 are also missing.
+- `make_music` is simple electronic music built from rules, not a recording or an AI composition.
+- `make_graphic` draws Latin, Greek and Cyrillic letters only. For Tamil and other scripts use titles (`add_text`).
+- `track_object` matches appearance. It reports where it lost the object; before relying on it to hide a person, watch the whole range.
 - Stock search returns media whose licence still has to be checked by a person.
 
 ## Tests
@@ -120,6 +142,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_pro.py
 .venv\Scripts\python.exe scripts\agent_studio\test_finish.py
 .venv\Scripts\python.exe scripts\agent_studio\test_fx.py
+.venv\Scripts\python.exe scripts\agent_studio\test_make.py
 ```
 
 They generate their own media, so they run on a clean clone.

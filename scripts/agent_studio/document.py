@@ -42,6 +42,16 @@ DEFAULT_CAPTION_STYLE = {
     "font": "Segoe UI Black", "size": 0.055, "color": "#FFFFFF", "highlight": "#FFD84D", "stroke": "#000000",
     "stroke_width": 0.005, "x": 0.5, "y": 0.82, "uppercase": False, "animation": "pop", "box": False,
 }
+CAPTION_PRESETS: dict[str, dict[str, Any]] = {
+    "classic": {},
+    "impact": {"font": "Impact", "size": 0.07, "uppercase": True, "stroke_width": 0.008, "highlight": "#FFE600"},
+    "karaoke": {"font": "Segoe UI Black", "size": 0.06, "highlight": "#35E07E", "stroke_width": 0.006, "animation": "none"},
+    "boxed": {"font": "Segoe UI Semibold", "size": 0.045, "box": True, "animation": "fade", "highlight": "#FFD84D"},
+    "minimal": {"font": "Segoe UI", "size": 0.04, "highlight": "#FFFFFF", "stroke_width": 0.002, "animation": "fade"},
+    "neon": {"font": "Segoe UI Black", "size": 0.06, "color": "#E8FBFF", "highlight": "#FF4FD8", "stroke": "#14106B", "stroke_width": 0.006},
+    "elegant": {"font": "Georgia", "size": 0.048, "color": "#FFF8EA", "highlight": "#E9C46A", "stroke_width": 0.002, "animation": "fade"},
+    "typewriter": {"font": "Consolas", "size": 0.045, "box": True, "highlight": "#7CFFB2", "animation": "none"},
+}
 COLOR_PRESETS: dict[str, dict[str, float]] = {
     "none": {},
     "natural": {"contrast": 1.04, "saturation": 1.06},
@@ -122,9 +132,9 @@ OPS: dict[str, dict[str, Any]] = {
     "set_effects": {"doc": "Visual effects on a clip; omitted ones are cleared.",
                     "params": {"clip_id": (STR, REQ), "blur": (NUM, 0, 0, 50), "grain": (NUM, 0, 0, 50), "vignette": (BOOL, False),
                                "grayscale": (BOOL, False), "flip_h": (BOOL, False), "sharpen": (NUM, 0, 0, 2), "rgb_split": (INT, 0, 0, 40)}},
-    "blur_region": {"doc": "Hide a face, plate or screen: blur box x,y,w,h (0-1, top-left origin) on a clip's SOURCE picture, so it stays put when the shape or zoom changes; start/end are seconds from clip start.",
+    "blur_region": {"doc": "Hide a face, plate or screen: blur box x,y,w,h (0-1, top-left origin) on a clip's SOURCE picture, so it stays put when the shape or zoom changes; start/end are seconds from clip start. style erase paints a small logo or mark away from its surroundings. path [{t, x, y}] moves the box: its CENTRE at SOURCE seconds (track_object writes it for you).",
                     "params": {"clip_id": (STR, REQ), "x": (NUM, REQ, 0, 1), "y": (NUM, REQ, 0, 1), "w": (NUM, REQ, 0.01, 1), "h": (NUM, REQ, 0.01, 1),
-                               "start": (NUM, 0, 0, 86400), "end": (NUM, None, 0, 86400)}},
+                               "start": (NUM, 0, 0, 86400), "end": (NUM, None, 0, 86400), "style": (STR, "blur", ("blur", "pixelate", "solid", "erase")), "path": (LIST, None)}},
     "set_focus_track": {"doc": "Keep a moving subject in frame when cropping. points: [{t, x, y}], t in SOURCE seconds, x/y the subject's centre in the source picture (0-1). [] clears.",
                         "params": {"clip_id": (STR, REQ), "points": (LIST, REQ)}},
     "replace_clip_audio": {"doc": "Use sound from a separate recording for a clip; it stays in sync through later cuts. offset: sound_time = clip_source_time + offset (sync_sound finds it). Omit media_id to go back.",
@@ -148,8 +158,8 @@ OPS: dict[str, dict[str, Any]] = {
                           "params": {"words_per_card": (INT, 4, 1, 12)}},
     "set_captions": {"doc": "Replace captions with your own (e.g. translated): [{start,end,text}] in timeline seconds.",
                      "params": {"items": (LIST, REQ)}},
-    "set_caption_style": {"doc": "Style all captions. The spoken word is drawn in `highlight`.",
-                          "params": {**{k: v for k, v in _TEXT_STYLE.items() if k not in ("align", "box_color")},
+    "set_caption_style": {"doc": "Style all captions. The spoken word is drawn in `highlight`. preset replaces the whole look first.",
+                          "params": {"preset": (STR, None, tuple(CAPTION_PRESETS)), **{k: v for k, v in _TEXT_STYLE.items() if k not in ("align", "box_color")},
                                      "highlight": (COLOR, None), "uppercase": (BOOL, None)}},
     # project
     "set_output": {"doc": "Output frame. Common: 1920x1080, 1080x1920, 1080x1080.",
@@ -634,7 +644,17 @@ def _op_blur_region(doc, p, ctx):
     _, c = _get_clip(doc, p["clip_id"])
     if p["x"] + p["w"] > 1.0001 or p["y"] + p["h"] > 1.0001:
         raise EditError("blur_region: the box runs outside the frame.")
-    c["blur_regions"].append({k: p[k] for k in ("x", "y", "w", "h", "start", "end")})
+    region = {k: p[k] for k in ("x", "y", "w", "h", "start", "end")}
+    if p["style"] != "blur":
+        region["style"] = p["style"]
+    if p["path"]:
+        if p["style"] == "erase":
+            raise EditError("blur_region: erase only works on something that stays still. Use blur, pixelate or solid with a path.")
+        if c["kind"] != "media":
+            raise EditError("blur_region: a path needs footage.")
+        rows = ops_pro.read_keyframes("blur_region", p["path"], {"x": (-1, 2), "y": (-1, 2)}, ("x", "y"))
+        region["path"] = [{"t": k["t"], "x": k["x"], "y": k["y"]} for k in rows]
+    c["blur_regions"].append(region)
 
 
 def _op_set_focus_track(doc, p, ctx):
@@ -812,7 +832,10 @@ def _op_set_captions(doc, p, ctx):
 
 
 def _op_set_caption_style(doc, p, ctx):
-    doc["caption_style"].update({k: v for k, v in p.items() if v is not None})
+    if p["preset"]:
+        place = {k: doc["caption_style"][k] for k in ("x", "y")}
+        doc["caption_style"] = {**DEFAULT_CAPTION_STYLE, **place, **CAPTION_PRESETS[p["preset"]]}
+    doc["caption_style"].update({k: v for k, v in p.items() if v is not None and k != "preset"})
 
 
 def _op_set_output(doc, p, ctx):

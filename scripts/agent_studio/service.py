@@ -28,9 +28,22 @@ GUIDE = """HOW TO EDIT LIKE A GOOD HUMAN EDITOR
 Fast start: import_media, get a transcript with word times, then auto_edit. One call gives a complete first cut
 (mistakes and dead air removed, subject framed, exposure evened, captions, music). Then do what a machine cannot:
 judge the story, reorder, tighten, choose B-roll. Other time savers: find_mistakes, follow_subject, sync_sound,
-beat_montage, make_version. They all produce ordinary edits you can inspect, change and undo.
+beat_montage, make_version, apply_style, make_shorts. They all produce ordinary edits you can inspect, change and undo.
 
 You cannot watch video directly, so look and listen with the tools, and check your own work.
+
+MAKE WHAT IS MISSING. You are not limited to the footage: make_music composes to the exact length and returns its beats,
+make_sound gives 26 effects, make_graphic draws charts, counters, chats, typed code, lower thirds and confetti,
+add_shape draws, make_voiceover speaks. Everything they make is free of licences. Graphics must show true facts only.
+BE CREATIVE ON PURPOSE. Ask what each scene should make the viewer feel, then choose one idea and carry it through:
+a colour, a rhythm, a repeated move. apply_style is a good base to refine, not the finished look. Ideas that work:
+- Cold open: the strongest line first, a hard cut to silence, then the title on the music's first main section.
+- Reveal: riser ending exactly on the cut, impact on it, a freeze frame with the name.
+- Comparison: split_screen with labels, then a fullscreen cut to the winner.
+- Explain: when a number or a list is spoken, show it with make_graphic at that word; pop_words for the one phrase to remember.
+- Energy: sync_to_beat, speed_ramp into the beat, short add_fx hits. Calm: long shots, slow push, room tone, one piano.
+- Follow: track_object pins a name, arrow or meme to a moving thing, or hides a face that must not be seen (then CHECK it).
+Leave quiet places: if everything is loud, nothing is. Every effect needs a reason you could say aloud.
 
 0. PROMISES. When asked to change one thing and leave another alone, lock it first (lock: a track or a time range).
    An edit that would disturb it is then refused. dry_run shows what an edit would do; compare_revisions proves what it did.
@@ -953,10 +966,10 @@ class Studio:
 
     def rendered_file(self, pid: str, kind: str, name: str) -> Path | None:
         """A finished preview or export, for download."""
-        if not PROJECT_RE.match(pid) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}\.(mp4|mov|webm|mp3|m4a|wav|srt|xml|edl|otio|txt|zip)", name):
+        if not PROJECT_RE.match(pid) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}\.(mp4|mov|webm|mp3|m4a|wav|srt|xml|edl|otio|txt|zip|jpg|gif)", name):
             return None
         folder = {"previews": self.root / "projects" / pid / "agent_edit" / "previews", "exports": self.root / "output" / pid}.get(kind)
         return folder / name if folder and (folder / name).is_file() else None
 
 
-from . import service_fx, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)
+from . import service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)

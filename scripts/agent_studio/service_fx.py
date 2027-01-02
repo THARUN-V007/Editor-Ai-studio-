@@ -294,8 +294,13 @@ def catalog(self: Studio) -> dict[str, Any]:
     from .effects import EFFECTS
     from .ops_fx import ENTER, LOOPS
     from .ops_pro import BLENDS
+    from .graphics import FIELDS, GRAPHICS
+    from .service_make import STYLES
+    from .synth import MOODS, SOUNDS
 
-    return {"fx": {k: v[0] for k, v in EFFECTS.items()}, "enter": ENTER, "loops": LOOPS, "blends": BLENDS, "transitions": D.TRANSITIONS, "animations": D.ANIMATIONS, "shapes": SHAPES}
+    return {"sounds": {k: v[0] for k, v in SOUNDS.items()}, "moods": {k: v["about"] for k, v in MOODS.items()}, "styles": {k: v["about"] for k, v in STYLES.items()},
+            "graphics": {k: {"about": v, "fields": FIELDS.get(k, ())} for k, v in GRAPHICS.items()}, "caption_looks": list(D.CAPTION_PRESETS),
+            "fx": {k: v[0] for k, v in EFFECTS.items()}, "enter": ENTER, "loops": LOOPS, "blends": BLENDS, "transitions": D.TRANSITIONS, "animations": D.ANIMATIONS, "shapes": SHAPES}
 
 
 for _fn in (catalog, add_shape, make_voiceover, export_audio, export_bundle, import_bundle, trash_project, restore_project):

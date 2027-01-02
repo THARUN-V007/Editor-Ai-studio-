@@ -251,7 +251,7 @@ class Renderer:
 
     # ---- stage 1: one segment per clip
     def segment_key(self, row: dict[str, Any]) -> str:
-        c = {k: v for k, v in row["clip"].items() if k not in ("id", "origin", "transition", "audio_lead", "audio_lag")}
+        c = {k: v for k, v in row["clip"].items() if k not in ("id", "origin", "styled", "transition", "audio_lead", "audio_lag")}
         shas = [self.doc["media"][m]["sha256"] for m in (c.get("media_id"), c["color"].get("lut_media_id"), (c.get("audio_from") or {}).get("media_id")) if m]
         light = c["kind"] == "media" and self.proxy(c["media_id"]) is not None
         return _digest([RENDERER_VERSION, c, shas, light, row["frames"], str(self.fps), self.W, self.H,
@@ -308,8 +308,20 @@ class Renderer:
                 gw, gh = max(8, int(g["w"] * pw / 2) * 2), max(8, int(g["h"] * ph / 2) * 2)
                 gx, gy = max(0, min(pw - gw, int(g["x"] * pw / 2) * 2)), max(0, min(ph - gh, int(g["y"] * ph / 2) * 2))
                 stop = dur if g["end"] is None else g["end"]
-                chain.append(f"format=yuv420p,split[ra{i}][rb{i}];[rb{i}]crop={gw}:{gh}:{gx}:{gy},gblur=sigma={n(max(6, min(gw, gh) / 5))}[rc{i}];"
-                             f"[ra{i}][rc{i}]overlay={gx}:{gy}:enable='between(t,{n(g['start'])},{n(stop)})'")
+                on, how = f"enable='between(t,{n(g['start'])},{n(stop)})'", g.get("style", "blur")
+                if how == "erase":  # rebuilt from its surroundings, so it needs a pixel of them on every side
+                    gx, gy = max(2, min(pw - gw - 2, gx)), max(2, min(ph - gh - 2, gy))
+                    chain.append(f"format=yuv420p,delogo=x={gx}:y={gy}:w={min(gw, pw - gx - 2)}:h={min(gh, ph - gy - 2)}:{on}")
+                    continue
+                cell = max(4, min(gw, gh) // 7)
+                hide = {"blur": f"gblur=sigma={n(max(6, min(gw, gh) / 5))}", "solid": "drawbox=color=black:t=fill",
+                        "pixelate": f"scale={max(2, gw // cell)}:{max(2, gh // cell)}:flags=area,scale={gw}:{gh}:flags=neighbor"}[how]
+                at, to = f"{gx}:{gy}", f"{gx}:{gy}"
+                if g.get("path"):
+                    px, py = self.track_exprs({**c, "track": g["path"]}, dur, "linear")
+                    at = f"x='clip(({px})*iw-{gw // 2},0,iw-{gw})':y='clip(({py})*ih-{gh // 2},0,ih-{gh})'"
+                    to = f"x='clip(({px})*W-{gw // 2},0,W-{gw})':y='clip(({py})*H-{gh // 2},0,H-{gh})'"
+                chain.append(f"format=yuv420p,split[ra{i}][rb{i}];[rb{i}]crop={gw}:{gh}:{at},{hide}[rc{i}];[ra{i}][rc{i}]overlay={to}:{on}")
             if c["kind"] != "solid":
                 fx, fy = n(c["focus_x"]), n(c["focus_y"])
                 flags = "flags=lanczos:out_color_matrix=bt709:out_range=tv"
@@ -391,9 +403,9 @@ class Renderer:
         return out
 
     @staticmethod
-    def track_exprs(c: dict[str, Any], dur: float) -> tuple[str, str]:
+    def track_exprs(c: dict[str, Any], dur: float, ease: str = "ease_in_out") -> tuple[str, str]:
         """Subject path as crop expressions; points are in source time, so they survive splits and speed changes."""
-        pts = sorted(({"t": (c["out"] - q["t"] if c["reverse"] else q["t"] - c["in"]) / c["speed"], "x": q["x"], "y": q["y"], "ease": "ease_in_out"}
+        pts = sorted(({"t": (c["out"] - q["t"] if c["reverse"] else q["t"] - c["in"]) / c["speed"], "x": q["x"], "y": q["y"], "ease": ease}
                       for q in c["track"]), key=lambda q: q["t"])
         first = max((i for i, q in enumerate(pts) if q["t"] <= 0), default=0)
         last = min((i for i, q in enumerate(pts) if q["t"] >= dur), default=len(pts) - 1)
