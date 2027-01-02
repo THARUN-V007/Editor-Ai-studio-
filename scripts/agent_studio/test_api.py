@@ -46,6 +46,25 @@ class Api(unittest.TestCase):
         self.ok("create_project", project_id=pid, width=640, height=360)
         return self.ok("import_media", project_id=pid, path="raw/talk.mp4")["media_id"]
 
+    def test_studio_screen(self):
+        mid = self.new("screen")
+        tool = lambda name, **args: self.client.post(f"/api/studio/tools/{name}", json=args)  # noqa: E731
+        self.assertEqual(tool("apply_edits", project_id="screen", operations=[{"op": "add_clip", "media_id": mid, "in": 0, "out": 2}, {"op": "lock", "tracks": ["clips"]}]).status_code, 200)
+        view = self.client.get("/api/studio/screen/screen").json()
+        self.assertEqual((view["last"]["author"], view["clips"][0]["in"], view["can_undo"], view["preview"]), ("You (Studio)", 0, True, None))
+        cid = view["clips"][0]["id"]
+        # An AI cannot open the lock the human made; the human can.
+        self.assertEqual(self.post("apply_edits", project_id="screen", operations=[{"op": "delete_clip", "clip_id": cid}]).status_code, 400)
+        self.assertEqual(self.post("apply_edits", project_id="screen", operations=[{"op": "unlock", "lock_id": view["locks"][0]["id"]}]).status_code, 400)
+        self.assertEqual(tool("apply_edits", project_id="screen", operations=[{"op": "unlock", "lock_id": view["locks"][0]["id"]}]).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/studio/screen/thumb?media_id={mid}&t=1").content[:2], b"\xff\xd8")
+        self.assertGreater(max(self.client.get(f"/api/studio/screen/waveform?media_id={mid}").json()["peaks"]), 10)
+        self.assertEqual(self.client.get(f"/api/studio/screen/source?media_id={mid}", headers={"Range": "bytes=0-99"}).status_code, 206)
+        self.assertIn("vhs", self.client.get("/api/studio/screen/catalog").json()["fx"])
+        for bad in ("/api/studio/screen/thumb?media_id=nope", "/api/studio/screen/thumb?media_id=x&t=abc", "/api/studio/missing/screen"):
+            self.assertEqual(self.client.get(bad).status_code, 400, bad)
+        self.assertEqual(self.client.get("/api/studio/screen/secrets").status_code, 404)
+
     def test_full_edit_as_an_ai_would_do_it(self):
         pid = "story"
         mid = self.new(pid)
@@ -131,7 +150,8 @@ class Api(unittest.TestCase):
         rpc = lambda method, **params: self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers={"Authorization": f"Bearer {self.full}"}).json()  # noqa: E731
         self.assertEqual(rpc("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"], "2025-06-18")
         tools = rpc("tools/list")["result"]["tools"]
-        self.assertEqual({t["name"] for t in tools}, set(TOOLS))
+        # Bringing in bundles and trashing projects are for the human, so an ordinary key must not see them.
+        self.assertEqual({t["name"] for t in tools}, {name for name, t in TOOLS.items() if t["scope"] != "admin"})
         mid = self.new("mcp")
         res = rpc("tools/call", name="view_media_frames", arguments={"project_id": "mcp", "media_id": mid, "times": [1]})["result"]
         self.assertEqual([c["type"] for c in res["content"]], ["text", "image"])

@@ -15,6 +15,7 @@ from starlette.routing import Route
 from . import mcp
 from .document import ops_json_schema
 from .keys import DEFAULT_SCOPES, SCOPES, KeyStore
+from .media import MediaError
 from .service import GUIDE, TOOLS, Access, Studio, ToolError
 
 MAX_UPLOAD = 20 * 1024**3
@@ -62,6 +63,9 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         access = await run_in_threadpool(access_for, request)
         if access is None:
             return denied()
+        return await run_tool(request, access)
+
+    async def run_tool(request: Request, access: Access) -> Response:
         try:
             result = dict(await run_in_threadpool(studio.call, request.path_params["name"], await read_json(request), access))
         except (ToolError, ValueError) as exc:
@@ -75,6 +79,9 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         access = await run_in_threadpool(access_for, request)
         if access is None:
             return denied()
+        return await receive_file(request, access)
+
+    async def receive_file(request: Request, access: Access) -> Response:
         pid = request.path_params["project_id"]
         part: Path | None = None
         try:
@@ -128,7 +135,7 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         reply = await run_in_threadpool(mcp.handle, studio, access, msg)
         return JSONResponse(reply) if reply else Response(status_code=202)
 
-    # Key management and the edit viewer have no key of their own: the dashboard middleware only lets this computer reach them.
+    # Key management, the edit viewer and the Studio screen have no key of their own: the dashboard middleware only lets this computer reach them.
     async def keys_list(request: Request) -> Response:
         return JSONResponse({"keys": keys.list(), "scopes": SCOPES, "default_scopes": DEFAULT_SCOPES, "studio_root": str(studio.root)})
 
@@ -152,7 +159,39 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         path = studio.rendered_file(p["project_id"], p["kind"], p["name"])
         return FileResponse(str(path)) if path else JSONResponse({"error": "File not found."}, status_code=404)
 
+    human = Access(SCOPES, None, "You (Studio)")
+
+    async def studio_tool(request: Request) -> Response:
+        return await run_tool(request, human)
+
+    async def studio_upload(request: Request) -> Response:
+        return await receive_file(request, human)
+
+    async def studio_look(request: Request) -> Response:
+        p, what = request.path_params, request.path_params["what"]
+        pid, mid = p["project_id"], request.query_params.get("media_id", "")
+        try:
+            if what == "screen":
+                return JSONResponse(await run_in_threadpool(studio.screen, pid))
+            if what == "catalog":
+                return JSONResponse(studio.catalog())
+            if what == "words":
+                return JSONResponse(await run_in_threadpool(studio.spoken_words, pid))
+            if what == "thumb":
+                path = await run_in_threadpool(studio.thumb, pid, mid, float(request.query_params.get("t", 0)))
+                return FileResponse(str(path), headers={"Cache-Control": "max-age=86400"})
+            if what == "waveform":
+                return JSONResponse(await run_in_threadpool(studio.waveform, pid, mid))
+            if what == "source":
+                return FileResponse(str((await run_in_threadpool(studio._media, pid, mid, "video", "audio", "image"))[1]))
+        except (ToolError, MediaError, ValueError, OSError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"error": "Not found."}, status_code=404)
+
     return [
+        Route("/api/studio/tools/{name}", studio_tool, methods=["POST"]),
+        Route("/api/studio/{project_id}/upload/{filename}", studio_upload, methods=["PUT"]),
+        Route("/api/studio/{project_id}/{what}", studio_look, methods=["GET"]),
         Route("/api/agent-edits", edits_list, methods=["GET"]),
         Route("/api/agent-edits/{project_id}/{kind}/{name}", edits_watch, methods=["GET"]),
         Route("/mcp", mcp_endpoint, methods=["POST"]),

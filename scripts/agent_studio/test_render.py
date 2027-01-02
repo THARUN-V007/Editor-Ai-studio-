@@ -15,7 +15,7 @@ from PIL import Image
 
 from agent_studio import document as D
 from agent_studio import media as M
-from agent_studio.fixtures import RGB, make_media
+from agent_studio.fixtures import COLORS, RGB, make_media
 from agent_studio.render import Renderer, build_ass, profile
 
 
@@ -124,7 +124,9 @@ class Looks(RenderCase):
         doc = self.edit(doc, *[{"op": "set_transition", "clip_id": c["id"], "type": t, "duration": 0.2} for c, t in zip(doc["clips"][1:], D.TRANSITIONS)])
         out, info = self.render(doc)
         self.assertAlmostEqual(info["duration"], 0.8 * len(doc["clips"]) - 0.2 * len(D.TRANSITIONS), delta=0.05)
-        self.assertColor(self.pixel(out, info["duration"] - 0.3), "red")
+        for k in range(len(doc["clips"])):  # between joins every clip must show its own colour, on time
+            with self.subTest(after=D.TRANSITIONS[k - 1] if k else "start"):
+                self.assertColor(self.pixel(out, 0.6 * k + 0.4), COLORS[k % 5])
 
     def test_overlays_green_screen_and_zoom(self):
         doc = self.doc({"op": "add_clip", "media_id": "talk", "in": 4, "out": 6},

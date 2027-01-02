@@ -23,9 +23,14 @@ TRANSITIONS = (
     "fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown",
     "slideleft", "slideright", "slideup", "slidedown", "smoothleft", "smoothright", "circleopen",
     "circleclose", "radial", "zoomin", "pixelize", "hblur",
+    "smoothup", "smoothdown", "circlecrop", "rectcrop", "distance", "vertopen", "vertclose", "horzopen", "horzclose", "diagtl", "diagtr", "diagbl", "diagbr",
+    "hlslice", "hrslice", "vuslice", "vdslice", "fadegrays", "squeezeh", "squeezev", "hlwind", "hrwind", "vuwind", "vdwind",
+    "coverleft", "coverright", "coverup", "coverdown", "revealleft", "revealright", "revealup", "revealdown",
+    "glitch", "light_leak", "chromatic", "whip", "sparkle", "flash",
 )
-EASES = ("linear", "ease_in", "ease_out", "ease_in_out", "hold")
-ANIMATIONS = ("none", "fade", "pop", "slide_up", "slide_left", "typewriter")
+EASES = ("linear", "ease_in", "ease_out", "ease_in_out", "expo_out", "overshoot", "spring", "bounce", "hold")
+ANIMATIONS = ("none", "fade", "pop", "slide_up", "slide_left", "typewriter",
+              "word_fade", "word_pop", "letter_fade", "letter_pop", "line_fade", "blur_in")
 TEXT_PRESETS: dict[str, dict[str, Any]] = {
     "title": {"font": "Segoe UI Black", "size": 0.09, "x": 0.5, "y": 0.45, "animation": "pop"},
     "lower_third": {"font": "Segoe UI Semibold", "size": 0.045, "x": 0.06, "y": 0.84, "align": "left", "box": True, "animation": "slide_left"},
@@ -104,7 +109,7 @@ OPS: dict[str, dict[str, Any]] = {
                  "params": {"clip_id": (STR, REQ), **_CLIP_PROPS}},
     "set_transition": {"doc": "Transition INTO this clip from the previous one. duration 0 makes a hard cut.",
                        "params": {"clip_id": (STR, REQ), "type": (STR, "fade", TRANSITIONS), "duration": (NUM, 0.5, 0, 5)}},
-    "set_zoom": {"doc": "Animate the camera. keyframes: [{t, scale(1-8), x, y, ease}]; t is seconds from clip start, x/y the centre (0-1). [] clears.",
+    "set_zoom": {"doc": "Animate the camera. keyframes: [{t, scale(1-8), x, y, ease}], ease linear|ease_in|ease_out|ease_in_out|expo_out|overshoot|spring|bounce|hold, or a curve [x1,y1,x2,y2]; t is seconds from clip start, x/y the centre (0-1). [] clears.",
                  "params": {"clip_id": (STR, REQ), "keyframes": (LIST, REQ)}},
     "punch_in": {"doc": "Quick emphasis zoom over a timeline range. style \"cut\" jumps, \"push\" glides.",
                  "params": {"start": (NUM, REQ, 0, 86400), "end": (NUM, REQ, 0, 86400), "scale": (NUM, 1.15, 1, 4),
@@ -186,6 +191,8 @@ def check_params(op: dict[str, Any]) -> tuple[str, dict[str, Any]]:
                 val = int(val)
             if len(rule) == 4 and not rule[2] <= val <= rule[3]:
                 raise EditError(f"{name}: '{key}' must be between {rule[2]} and {rule[3]} (got {val}).")
+        elif kind == "object" and not isinstance(val, dict):
+            raise EditError(f"{name}: '{key}' must be an object.")
         elif kind == BOOL and not isinstance(val, bool):
             raise EditError(f"{name}: '{key}' must be true or false.")
         elif kind == LIST and not isinstance(val, list):
@@ -236,8 +243,15 @@ def new_document(width: int = 1920, height: int = 1080, fps: float = 30) -> dict
         "output": {"width": width, "height": height, "fps": fps, "background": "#000000"},
         "master": {"target_lufs": -14.0, "duck_db": 12.0},
         "media": {}, "clips": [], "overlays": [], "audio": [], "texts": [], "captions": [],
-        "caption_style": dict(DEFAULT_CAPTION_STYLE), "protected": [],
+        "caption_style": dict(DEFAULT_CAPTION_STYLE), "protected": [], "markers": [], "locks": [],
     }
+
+
+def upgrade(doc: dict[str, Any]) -> dict[str, Any]:
+    """Give edits saved by earlier versions the parts added since."""
+    doc.setdefault("markers", [])
+    doc.setdefault("locks", [])
+    return doc
 
 
 def fps_fraction(fps: float) -> Fraction:
@@ -311,8 +325,19 @@ def _media(doc: dict[str, Any], media_id: str, *kinds: str) -> dict[str, Any]:
 
 def _shift_local(clip: dict[str, Any], delta: float) -> None:
     """Move clip-relative timings after `delta` seconds were taken off the clip's start."""
-    for k in clip.get("zoom", []):
+    for k in [*clip.get("zoom", []), *clip.get("volume_keys", [])]:
         k["t"] = _r(k["t"] - delta)
+    kept = []
+    for f in clip.get("fx", []):
+        if f.get("start") is not None:
+            f["start"] = _r(max(0.0, f["start"] - delta))
+        if f.get("end") is not None:
+            f["end"] = _r(f["end"] - delta)
+            if f["end"] <= 0:
+                continue
+        kept.append(f)
+    if "fx" in clip:
+        clip["fx"] = kept
     regions = []
     for g in clip.get("blur_regions", []):
         g["start"] = _r(g["start"] - delta)
@@ -336,6 +361,8 @@ def _cut_clip(clip: dict[str, Any], src: float) -> tuple[dict[str, Any], dict[st
     first["fade_out"] = 0.0
     second["fade_in"] = 0.0
     second["transition"] = None
+    if clip.get("audio_lead") or clip.get("audio_lag"):  # the outer edges keep their J-cut and L-cut
+        first["audio_lag"] = second["audio_lead"] = 0
     _shift_local(second, local)
     return first, second
 
@@ -390,7 +417,7 @@ def _apply_clip_props(clip: dict[str, Any], p: dict[str, Any]) -> None:
         if clip["kind"] != "media":
             raise EditError("Only footage has a speed; for stills change the duration with trim_clip.")
         ratio = clip["speed"] / p["speed"]
-        for k in clip["zoom"]:
+        for k in [*clip["zoom"], *clip.get("volume_keys", [])]:
             k["t"] = _r(k["t"] * ratio)
         for g in clip["blur_regions"]:
             g["start"] = _r(g["start"] * ratio)
@@ -555,11 +582,11 @@ def _op_set_zoom(doc, p, ctx):
     for k in p["keyframes"]:
         try:
             kf = {"t": float(k["t"]), "scale": float(k.get("scale", 1)), "x": float(k.get("x", 0.5)),
-                  "y": float(k.get("y", 0.5)), "ease": k.get("ease", "ease_in_out")}
+                  "y": float(k.get("y", 0.5)), "ease": ops_pro.read_ease("set_zoom", k.get("ease", "ease_in_out"))}
         except (TypeError, KeyError, ValueError, AttributeError):
             raise EditError("set_zoom: each keyframe needs a numeric t, scale, x and y.") from None
-        if not (0 <= kf["t"] <= 86400 and 1 <= kf["scale"] <= 8 and 0 <= kf["x"] <= 1 and 0 <= kf["y"] <= 1 and kf["ease"] in EASES):
-            raise EditError(f"set_zoom: keyframe out of range: {kf} (scale 1-8, x/y 0-1, ease one of {list(EASES)}).")
+        if not (0 <= kf["t"] <= 86400 and 1 <= kf["scale"] <= 8 and 0 <= kf["x"] <= 1 and 0 <= kf["y"] <= 1):
+            raise EditError(f"set_zoom: keyframe out of range: {kf} (scale 1-8, x/y 0-1).")
         frames.append(kf)
     if len(frames) > 60:
         raise EditError("set_zoom: at most 60 keyframes per clip.")
@@ -680,17 +707,19 @@ def _op_add_text(doc, p, ctx):
 
 
 def _find_item(doc, item_id):
-    for track in ("overlays", "audio", "texts", "captions"):
+    for track in ("overlays", "audio", "texts", "captions", "markers"):
         for i, it in enumerate(doc[track]):
             if it["id"] == item_id:
                 return track, i, it
-    raise EditError(f"No overlay, audio, text or caption item '{item_id}'.")
+    raise EditError(f"No overlay, audio, text, caption or marker '{item_id}'.")
 
 
 def _op_update_item(doc, p, ctx):
     track, _, it = _find_item(doc, p["item_id"])
     changes = {k: v for k, v in p.items() if k != "item_id" and v is not None}
     bad = [k for k in changes if k not in it]
+    if changes.keys() & {"x", "y", "opacity", "rotation"} and it.get("keys"):
+        raise EditError("update_item: this item is animated. Change its keyframes with set_keyframes, or clear them with [].")
     if bad:
         raise EditError(f"update_item: {track} items have no {bad}. Fields: {sorted(k for k in it if k != 'id')}.")
     if track in ("texts", "captions") and "start" in changes and "end" not in changes:
@@ -813,9 +842,13 @@ def _op_unprotect_range(doc, p, ctx):
     doc["protected"] = kept
 
 
-_HANDLERS: dict[str, Callable] = {name: globals()[f"_op_{name}"] for name in OPS}
+from . import ops_fx, ops_pro  # noqa: E402  (needs the helpers above)
+
+_HANDLERS: dict[str, Callable] = {**{name: globals()[f"_op_{name}"] for name in OPS}, **ops_pro.HANDLERS, **ops_fx.HANDLERS}
+OPS.update(ops_pro.SPECS)
+OPS.update(ops_fx.SPECS)
 _MOVES_FOOTAGE = {"add_clip", "add_solid", "add_freeze_frame", "trim_clip", "delete_clip", "move_clip", "remove_range",
-                  "remove_source_ranges", "set_clip", "set_transition", "set_output"}
+                  "remove_source_ranges", "set_clip", "set_transition", "set_output"} | ops_pro.MOVES_FOOTAGE | ops_fx.MOVES_FOOTAGE
 
 
 # --------------------------------------------------------------------- keeping other tracks attached
@@ -844,10 +877,10 @@ def _resolve(rows: list[dict[str, Any]], anchor: tuple[str, float]) -> tuple[flo
 
 def _reattach(doc: dict[str, Any], before: list[dict[str, Any]], warnings: list[str]) -> None:
     after = layout(doc)
-    for track in ("overlays", "audio", "texts", "captions"):
+    for track in ("overlays", "audio", "texts", "captions", "markers"):
         kept = []
         for it in doc[track]:
-            if it.get("role") == "bgm":
+            if it.get("role") in ("bgm", "room_tone"):
                 kept.append(it)
                 continue
             has_end = it.get("end") is not None
@@ -884,6 +917,7 @@ def apply_operations(doc: dict[str, Any], operations: list[dict[str, Any]], *, t
         raise EditError("Provide a non-empty list of operations.")
     if len(operations) > 500:
         raise EditError("At most 500 operations per call.")
+    doc = upgrade(doc)
     work = copy.deepcopy(doc)
     results, warnings = [], []
     for n, op in enumerate(operations):
@@ -892,10 +926,15 @@ def apply_operations(doc: dict[str, Any], operations: list[dict[str, Any]], *, t
             if OPS[name].get("admin") and not admin:
                 raise EditError(f"{name} needs an API key with the admin scope. Ask the human to do it.")
             before = copy.deepcopy(layout(work)) if name in _MOVES_FOOTAGE else None
-            res = _HANDLERS[name](work, params, {"transcript": transcript}) or {}
+            res = _HANDLERS[name](work, params, {"transcript": transcript, "admin": admin}) or {}
             if before is not None:
                 _reattach(work, before, warnings)
         except EditError as exc:
             raise EditError(f"Operation {n} failed, nothing was changed. {exc}") from None
         results.append({"op": name, **res})
+    if doc["locks"]:
+        try:
+            ops_pro.check_locks(doc, work)
+        except EditError as exc:
+            raise EditError(f"Nothing was changed. {exc}") from None
     return work, results, warnings

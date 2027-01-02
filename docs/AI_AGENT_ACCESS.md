@@ -36,7 +36,7 @@ Create keys in the **AI Access** tab or with `python scripts/agent_keys.py creat
 | `edit` | Create projects, import media, edit (always undoable) |
 | `render` | Render previews |
 | `export` | Export final videos |
-| `admin` | Unlock protected footage. Off by default |
+| `admin` | Open human locks, open bundles, use the trash. Off by default |
 
 **An AI on another computer.** The server listens only on this computer. To let a cloud AI in, point a tunnel you trust at port 8765. Through a tunnel only `/mcp` and `/agent/v1/` answer, and both need a key; the dashboard itself stays local.
 
@@ -49,6 +49,9 @@ Create keys in the **AI Access** tab or with `python scripts/agent_keys.py creat
 | `follow_subject` | Keyframing a crop so a wide shot works in a vertical frame |
 | `sync_sound` | Lining up a separate microphone recording by ear |
 | `beat_montage` | Choosing the liveliest moments and cutting them on the beat |
+| `cut_words` | Editing by text: read the script with `get_script`, delete words, and the picture and sound go with them |
+| `multicam_edit` | Lining up cameras by sound and cutting to whoever is speaking |
+| `match_color` | Making shots from different cameras look alike |
 | `make_version` | Rebuilding an edit as a Short, a square post or a wide video |
 
 Each result is made of ordinary edits, so the AI can inspect, adjust or undo it. Pauses where something happens on screen are kept and reported, never cut for silence alone.
@@ -59,17 +62,28 @@ Each result is made of ordinary edits, so the AI can inspect, adjust or undo it.
 | :--- | :--- |
 | See and hear | `view_media_frames`, `analyze_media` (pauses, shot changes, loudness, beats), `transcribe_media`, `set_transcript` |
 | Cut | `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `remove_range`, `remove_source_ranges`, `suggest_pause_cuts` |
-| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 20 transitions, colour grade and LUTs, effects, blurred regions that stay on what they hide in every shape |
-| Layers | B-roll, picture-in-picture, logos, green screen, titles with animation |
-| Sound | voice clean-up, looping music that dips under speech, sound effects, voice-over, loudness to -14 LUFS |
+| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 58 transitions, colour grade and LUTs, colour wheels, curves, skin and hue isolation, 35 creative effects (`add_fx`), blurred regions that stay on what they hide in every shape |
+| Precise trims | `roll_edit`, `slip_clip`, `slide_clip`, `split_edit` (J and L cuts), `rate_stretch`, `overwrite`, `speed_ramp`, `close_gaps`, `push_items` |
+| Layers | B-roll, picture-in-picture, logos, green screen, shapes, masks, 23 blend modes, corner pin, crop, keyframes, motion presets, titles by letter, word or line |
+| Sound | voice clean-up, looping music that dips under speech, sound effects, voice-over (recorded, or spoken by Windows), volume keyframes, EQ, compression, pitch, bus faders, room tone, loudness target |
 | Captions | word-by-word highlight, built from the transcript to match the current cut, plus `.srt` on export |
-| Check | `render_preview`, `view_timeline_frames`, `check_edit` |
-| Deliver | `export_video` at full size from the original media, H.264 or H.265 |
+| Check | `render_preview`, `view_timeline_frames`, `view_scopes`, `find_moments`, `compare_revisions`, `check_edit` (with story notes) |
+| Keep promises | `lock` a track or a time range, `dry_run`, markers for setups and payoffs |
+| Manage media | bins, tags, licences, `search_media`, `make_proxies`, `relink_media`, `nest_project` |
+| Deliver | `export_video` at full size from the original media: H.264, H.265, AV1, VP9, ProRes, DNxHR; `export_audio`; `export_project` for Premiere/Resolve XML, EDL, OpenTimelineIO, stems, captions, chapters; `export_bundle` |
 | Recover | `undo`, `redo`, `list_revisions`, `restore_revision` |
 
 `get_editing_guide` teaches the AI the working method, and `describe_operations` gives exact parameters.
 
 To watch the results yourself, open the **AI Access** tab: **AI edits** lists every project an AI has edited and plays its previews and exports.
+
+## The Studio tab
+
+The **Studio** tab is a timeline editor for the same projects. You and an AI see one timeline, one history and the same rules, and an AI's edits appear while you watch.
+
+- Left: footage, script, shapes and voice-over, history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
+- Keys: `Space` play, `J K L`, arrows step, `S` split, `Q` / `W` trim to the playhead, `V R Y U` select, roll, slip, slide, `Delete` ripple, `Shift+Delete` leave a gap, `M` marker, `T` title, `N` snap, `I` / `O` in the source monitor, `+ - \` zoom, `Ctrl+Z`.
+- **Lock** on a track also stops AIs: only you can open a lock you made.
 
 ## How it works
 
@@ -92,6 +106,8 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 - FFmpeg must be installed. Previews and CPU exports work without a GPU.
 - `transcribe_media` needs a Whisper model under `models/`. Without one, the AI supplies the transcript through `set_transcript`.
 - Remotion templates are not available to AIs yet; titles and captions are drawn by FFmpeg.
+- Edits sent to other programs carry cuts, speeds, levels, dissolves and markers, not grades, titles or effects; the tool lists what was left behind. The XML has been checked for structure but not opened in Premiere or Resolve. AAF is not supported.
+- Not available, because they need AI models that are not installed: dubbing, lip-sync, music generation, removing a background without a green screen, tracking masks, and searching pictures by description. Lottie files, pixel sorting and colour management beyond Rec. 709 are also missing.
 - Stock search returns media whose licence still has to be checked by a person.
 
 ## Tests
@@ -101,6 +117,13 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_render.py
 .venv\Scripts\python.exe scripts\agent_studio\test_api.py
 .venv\Scripts\python.exe scripts\agent_studio\test_smart.py
+.venv\Scripts\python.exe scripts\agent_studio\test_pro.py
+.venv\Scripts\python.exe scripts\agent_studio\test_finish.py
+.venv\Scripts\python.exe scripts\agent_studio\test_fx.py
 ```
 
 They generate their own media, so they run on a clean clone.
+
+## Thanks
+
+The Studio tab's layout and the list of creative effects were guided by [FreeCut](https://github.com/walterlow/freecut) and [OpenCut](https://github.com/OpenCut-app/opencut-classic) (both MIT). No code was copied from them.

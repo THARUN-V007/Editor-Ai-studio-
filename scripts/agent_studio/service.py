@@ -15,6 +15,7 @@ from filelock import FileLock
 
 from . import document as D
 from . import media as M
+from . import finishing as F
 from . import smart
 from .render import Renderer, build_srt, profile, render_key
 
@@ -31,18 +32,24 @@ beat_montage, make_version. They all produce ordinary edits you can inspect, cha
 
 You cannot watch video directly, so look and listen with the tools, and check your own work.
 
+0. PROMISES. When asked to change one thing and leave another alone, lock it first (lock: a track or a time range).
+   An edit that would disturb it is then refused. dry_run shows what an edit would do; compare_revisions proves what it did.
 1. LOOK. import_media, then analyze_media (pauses, shot changes, loudness, beats), get a transcript
    (transcribe_media, or set_transcript with your own), and view_media_frames across the whole clip.
 2. STORY. Decide the point of the video. Open with the strongest moment in the first 3 seconds. Keep what
    serves the point; cut false starts, repeats, fillers and dead air.
 3. ROUGH CUT. add_clip, then remove_source_ranges. Cut between words, never inside one. Leave about 0.1-0.2s
    of air around speech. Silence alone is NOT a reason to cut: look at the frames first, and keep reactions,
-   comic timing and meaningful pauses.
+   comic timing and meaningful pauses. find_moments points to them. get_script and cut_words edit by text.
+   Mark each setup and its payoff with add_marker so a later cut cannot quietly break the story.
 4. PACE. Hide jump cuts with a small punch_in (1.1-1.2x) or B-roll. Cut music-led edits on the beats.
    Use hard cuts by default; a transition should mark a change of place, time or topic.
+   For energy, add_fx gives 35 effects (short hits with start/end work best), animate_item moves titles and overlays, add_shape draws.
+   In conversation let sound lead or trail the picture with split_edit, and fine-tune with roll_edit, slip_clip, slide_clip.
 5. PICTURE. Show B-roll when the words name something visible. Keep faces uncovered. Match exposure between
-   clips, then grade gently. For vertical output set focus_x on the speaker.
+   clips (match_color), then grade gently and check with view_scopes. For vertical output set focus_x on the speaker.
 6. SOUND. Clear speech comes first: clean_voice if noisy, bgm at about -16 to -22 dB with ducking, sfx sparingly.
+   add_room_tone fills dead silence, set_volume_keyframes rides levels, set_audio gives EQ and compression per clip or bus.
 7. TEXT. Few words, large, on screen long enough to read twice. Generate captions LAST, after the cut is
    final, and keep titles clear of them.
 8. CHECK. render_preview, view_timeline_frames around every cut, title and overlay, then check_edit. Fix and repeat.
@@ -173,7 +180,7 @@ class Studio:
         if st["index"] < 0:
             return None, D.new_document()
         rev = st["history"][st["index"]]["revision"]
-        return rev, _read(self._dir(pid) / "revisions" / f"{rev}.json")
+        return rev, D.upgrade(_read(self._dir(pid) / "revisions" / f"{rev}.json"))
 
     def _commit(self, pid: str, doc: dict[str, Any], summary: str, author: str) -> str:
         """Call while holding the project lock. Edits made after an undo replace the undone ones."""
@@ -273,11 +280,11 @@ class Studio:
     def get_timeline(self, access, project_id):
         rev, doc = self.load(project_id)
         rows = [{"index": i, "start": r["start"], "end": r["end"],
-                 **{k: v for k, v in r["clip"].items() if k != "origin" and v not in (None, [], {}, False)}} for i, r in enumerate(D.layout(doc))]
+                 **{k: v for k, v in r["clip"].items() if k != "origin" and (v or v == 0 and v is not False)}} for i, r in enumerate(D.layout(doc))]
         media = {k: {a: b for a, b in m.items() if a != "sha256"} for k, m in doc["media"].items()}
         caps = [{k: c[k] for k in ("id", "start", "end", "text")} for c in doc["captions"]]
         return {"project_id": project_id, "revision": rev, "duration": rows[-1]["end"] if rows else 0.0,
-                **{k: doc[k] for k in ("output", "master", "overlays", "audio", "texts", "caption_style", "protected")},
+                **{k: doc[k] for k in ("output", "master", "overlays", "audio", "texts", "caption_style", "protected", "markers", "locks")}, "hidden_tracks": doc.get("hidden", []),
                 "media": media, "clips": rows, "captions": caps}
 
     @tool("read", "SEE source footage: returns one labelled image with a frame at each requested source time.",
@@ -416,6 +423,9 @@ class Studio:
                 issues.append(f"Loudness is {loud['integrated_lufs']} LUFS; the target is {doc['master']['target_lufs']}.")
         else:
             result["note"] = "Picture and sound were not checked: call render_preview, then check again."
+        story = F.story_notes(doc)
+        if story:
+            result["story_notes"] = story
         return result
 
     # ------------------------------------------------------------ tools: editing
@@ -478,7 +488,10 @@ class Studio:
         res = import_asset_from_url(self.root, url, description=description, project_id=project_id, timeout_s=60)
         if not res.get("ok"):
             raise ToolError(f"{res.get('error')} {res.get('guidance', '')}".strip())
-        return {**self._register(project_id, self.root / res["asset"]["local_path"], access.name),
+        made = self._register(project_id, self.root / res["asset"]["local_path"], access.name)
+        if not made.get("already_imported"):  # so a later check can remind everyone to clear the rights
+            made = {**made, "revision": self.apply_edits(access, project_id, [{"op": "set_media_info", "media_id": made["media_id"], "source": url[:500]}], "Noted where it came from")["revision"]}
+        return {**made,
                 "licence_note": "Licence not verified. Tell the human where this came from before publishing."}
 
     def upload_target(self, project_id: str, filename: str, access: Access) -> Path:
@@ -543,14 +556,17 @@ class Studio:
           + "; ".join(f"{k}({', '.join(p + ('' if r[1] is D.REQ else '?') for p, r in v['params'].items())})" for k, v in D.OPS.items()),
           _obj(["project_id", "operations"], project_id=PID, operations={"type": "array", "minItems": 1, "maxItems": 500, "items": {
               "type": "object", "required": ["op"], "properties": {"op": {"type": "string", "enum": list(D.OPS)}}}},
-               summary=_d(S, "Short note for the history"), base_revision=_d(S, "Fail if the project has moved past this revision")))
-    def apply_edits(self, access, project_id, operations, summary=None, base_revision=None):
+               summary=_d(S, "Short note for the history"), base_revision=_d(S, "Fail if the project has moved past this revision"),
+               dry_run=_d(B, "Only report what would change; save nothing", default=False)))
+    def apply_edits(self, access, project_id, operations, summary=None, base_revision=None, dry_run=False):
         with self._lock(project_id):
             rev, doc = self.load(project_id)
             if base_revision is not None and base_revision != rev:
                 raise ToolError(f"The project is now at {rev}, not {base_revision}. Call get_timeline and redo your edit on top of it.")
             new, results, warnings = D.apply_operations(doc, operations, admin="admin" in access.scopes,
                                                         transcript=lambda mid: self._transcript(project_id, doc["media"][mid]))
+            if dry_run:
+                return {"dry_run": True, "revision": rev, **service_pro._changes(doc, new), "warnings": warnings}
             rev = self._commit(project_id, new, summary or ", ".join(dict.fromkeys(o["op"] for o in operations)), access.name)
         return {"revision": rev, "duration": D.duration(new), "results": results, "warnings": warnings}
 
@@ -567,7 +583,8 @@ class Studio:
         with self._lock(project_id):
             if revision not in {h["revision"] for h in self._state(project_id)["history"]}:
                 raise ToolError(f"No revision '{revision}'. See list_revisions.")
-            doc = _read(self._dir(project_id) / "revisions" / f"{revision}.json")
+            doc = D.upgrade(_read(self._dir(project_id) / "revisions" / f"{revision}.json"))
+            D.ops_pro.check_locks({**self.load(project_id)[1], "locks": [x for x in self.load(project_id)[1]["locks"] if x["by_human"] and "admin" not in access.scopes]}, doc)
             doc["media"] = {**self.load(project_id)[1]["media"], **doc["media"]}
             return {"revision": self._commit(project_id, doc, f"Restored {revision}", access.name), "duration": D.duration(doc)}
 
@@ -863,7 +880,12 @@ class Studio:
     def _render(self, doc: dict[str, Any], prof: dict[str, Any], out: Path, cancel: Any, progress: Any) -> dict[str, Any]:
         if shutil.disk_usage(self.root).free < 2 * 1024**3:
             raise M.MediaError("Less than 2 GB of disk space is free. Ask the human to free some space.")
-        return Renderer(doc, resolve=self.resolve(doc), cache_dir=self.root / "cache" / "agent_segments", prof=prof, cancel=cancel, progress=progress).render(out)
+        return self._renderer(doc, prof, cancel, progress).render(out)
+
+    def _renderer(self, doc: dict[str, Any], prof: dict[str, Any], cancel: Any, progress: Any) -> Renderer:
+        light = "ext" not in prof  # only previews may use light copies
+        return Renderer(doc, resolve=self.resolve(doc), cache_dir=self.root / "cache" / "agent_segments", prof=prof, cancel=cancel, progress=progress,
+                        proxy=(lambda mid: service_pro._proxy(self, doc["media"][mid])) if light else (lambda mid: None))
 
     @tool("render", "Render a fast 480p preview of the current revision. Only changed clips are redone. Then use view_timeline_frames and check_edit.",
           _obj(["project_id"], project_id=PID, wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
@@ -884,21 +906,30 @@ class Studio:
         return self._job(project_id, "preview", f"Preview {rev}", path.stem, work, wait_seconds)
 
     @tool("export", "Export the final video at full quality from the original media, with an .srt file when there are captions. Do this only when the human wants the finished file.",
-          _obj(["project_id"], project_id=PID, name=_d(S, "File name without extension"), codec=_d(S, "h264 plays everywhere; h265 is smaller", enum=["h264", "h265"], default="h264"),
+          _obj(["project_id"], project_id=PID, name=_d(S, "File name without extension"), codec=_d(S, "h264 plays everywhere; h265 and av1 are smaller; vp9 is .webm for the web; prores and dnxhr are large masters for other editors", enum=["h264", "h265", "vp9", "av1", "prores", "dnxhr"], default="h264"),
+               bitrate_mbps=_d(N, "Target bitrate; best quality if omitted. Not for prores/dnxhr", minimum=0.5, maximum=200),
+               captions=_d(S, "burned into the picture, as a track the viewer can switch on, or left out", enum=["burned", "track", "none"], default="burned"),
                encoder=_d(S, "nvenc uses an NVIDIA GPU, falling back to the CPU", enum=["cpu", "nvenc"], default="cpu"),
                wait_seconds=_d(N, "How long to wait", default=45, minimum=0, maximum=110)))
-    def export_video(self, access, project_id, name=None, codec="h264", encoder="cpu", wait_seconds=45):
+    def export_video(self, access, project_id, name=None, codec="h264", bitrate_mbps=None, captions="burned", encoder="cpu", wait_seconds=45):
         rev, doc = self.load(project_id)
         stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", name or project_id).strip("_")[:60] or project_id
         stem = f"{stem}_{rev}_{datetime.now():%Y%m%d_%H%M%S}"
-        out = self.root / "output" / project_id / f"{stem}.mp4"
+        prof = profile(doc, "export", encoder, codec, bitrate_mbps)
+        out = self.root / "output" / project_id / f"{stem}.{prof['ext']}"
 
         def work(cancel, progress):
-            res = self._render(doc, profile(doc, "export", encoder, codec), out, cancel, progress)
+            res = self._render(doc if captions == "burned" else {**doc, "captions": []}, prof, out, cancel, progress)
             if doc["captions"]:
-                out.with_suffix(".srt").write_text(build_srt(doc), encoding="utf-8")
+                srt = out.with_suffix(".srt")
+                srt.write_text(build_srt(doc), encoding="utf-8")
+                if captions == "track":
+                    part = out.with_name(f"{out.stem}.part{out.suffix}")
+                    M.run_ffmpeg(["-i", str(out), "-i", str(srt), "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", "webvtt" if out.suffix == ".webm" else "mov_text",
+                                  "-movflags", "+faststart", str(part)], cancel=cancel)
+                    part.replace(out)
             return {"revision": rev, "file": out.relative_to(self.root).as_posix(), "download": f"/agent/v1/projects/{project_id}/files/exports/{out.name}", **res}
-        return self._job(project_id, "export", f"Export {rev}", f"{rev}:{codec}:{encoder}", work, wait_seconds)
+        return self._job(project_id, "export", f"Export {rev}", f"{rev}:{codec}:{encoder}:{bitrate_mbps}:{captions}", work, wait_seconds)
 
     @tool("render", "Cancel a running job.", _obj(["project_id", "job_id"], project_id=PID, job_id=S))
     def cancel_job(self, access, project_id, job_id):
@@ -922,7 +953,10 @@ class Studio:
 
     def rendered_file(self, pid: str, kind: str, name: str) -> Path | None:
         """A finished preview or export, for download."""
-        if not PROJECT_RE.match(pid) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}\.(mp4|srt)", name):
+        if not PROJECT_RE.match(pid) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}\.(mp4|mov|webm|mp3|m4a|wav|srt|xml|edl|otio|txt|zip)", name):
             return None
         folder = {"previews": self.root / "projects" / pid / "agent_edit" / "previews", "exports": self.root / "output" / pid}.get(kind)
         return folder / name if folder and (folder / name).is_file() else None
+
+
+from . import service_fx, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)

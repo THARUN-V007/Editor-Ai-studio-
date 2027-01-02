@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import shutil
 import threading
 import uuid
@@ -19,12 +21,15 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
 
+from . import effects
 from .document import fps_fraction, layout
+from .ops_pro import HUES
 from .media import SAFE_INPUT, MediaError, parse_loudness, probe, run_ffmpeg
 
-RENDERER_VERSION = "4"
+RENDERER_VERSION = "6"
 SR = 48000
 AFMT = f"aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo"
+LIMIT = f"volume={{gain}}dB,aresample={SR * 4},alimiter=limit=0.84:attack=5:release=60:level=0,aresample={SR}"
 SEGMENT_CACHE_LIMIT = 10 * 1024**3
 Progress = Callable[[str, float | None], None]
 
@@ -37,41 +42,89 @@ def _digest(data: Any) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:20]
 
 
-def profile(doc: dict[str, Any], quality: str, encoder: str = "auto", codec: str = "h264") -> dict[str, Any]:
+CODECS = {  # final encoder arguments, file type
+    "h264": (["-c:v", "libx264", "-preset", "medium", "-crf", "17"], "mp4"),
+    "h265": (["-c:v", "libx265", "-preset", "medium", "-crf", "20", "-tag:v", "hvc1"], "mp4"),
+    "prores": (["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"], "mov"),
+    "dnxhr": (["-c:v", "dnxhd", "-profile:v", "dnxhr_hq"], "mov"),
+    "vp9": (["-c:v", "libvpx-vp9", "-crf", "28", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"], "webm"),
+    "av1": (["-c:v", "libsvtav1", "-crf", "28", "-preset", "8"], "mp4"),
+}
+
+
+def profile(doc: dict[str, Any], quality: str, encoder: str = "auto", codec: str = "h264", bitrate_mbps: float | None = None) -> dict[str, Any]:
     """Frame size and encoder settings. preview = small and fast; export = full size."""
     w, h = doc["output"]["width"], doc["output"]["height"]
     if quality == "preview":
         k = min(1.0, 480 / min(w, h))
         return {"w": round(w * k / 2) * 2, "h": round(h * k / 2) * 2, "segment": ["-preset", "ultrafast", "-crf", "18"],
                 "final": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]}
-    cpu = ["-c:v", "libx265", "-preset", "medium", "-crf", "20", "-tag:v", "hvc1"] if codec == "h265" else ["-c:v", "libx264", "-preset", "medium", "-crf", "17"]
+    cpu, ext = CODECS[codec]
+    master = {"pix_fmt": "yuv422p10le" if codec == "prores" else "yuv422p", "audio": ["-c:a", "pcm_s24le"]} if ext == "mov" else {"audio": ["-c:a", "libopus", "-b:a", "192k"]} if ext == "webm" else {}
     gpu = ["-c:v", "hevc_nvenc" if codec == "h265" else "h264_nvenc", "-preset", "p6", "-rc", "vbr", "-cq", "19", "-b:v", "0"]
-    return {"w": w, "h": h, "segment": ["-preset", "veryfast", "-crf", "10"], "final": gpu if encoder == "nvenc" else cpu}
+    if bitrate_mbps and ext != "mov":
+        rate = ["-b:v", f"{bitrate_mbps}M", *([] if codec == "av1" else ["-maxrate", f"{bitrate_mbps * 1.5}M", "-bufsize", f"{bitrate_mbps * 2}M"])]
+        crf = cpu.index("-crf")
+        cpu, gpu = cpu[:crf] + cpu[crf + 2:] + rate, gpu[:-4] + rate
+    final = gpu if encoder == "nvenc" and codec in ("h264", "h265") else cpu
+    return {"w": w, "h": h, "segment": ["-preset", "veryfast", "-crf", "10"], "final": final, "ext": ext, **master}
 
 
 def render_key(doc: dict[str, Any], prof: dict[str, Any]) -> str:
-    return _digest([RENDERER_VERSION, {k: v for k, v in doc.items() if k != "protected"}, prof])
+    """Notes, locks and tags do not change the picture, so they must not make a preview out of date."""
+    seen = {k: v for k, v in doc.items() if k not in ("protected", "markers", "locks")}
+    seen["media"] = {mid: {k: v for k, v in m.items() if k != "info"} for mid, m in doc["media"].items()}
+    return _digest([RENDERER_VERSION, seen, prof])
 
 
 # --------------------------------------------------------------------- video filters for one clip
 def _ease_expr(frames: list[dict[str, Any]], key: str, T: str) -> str:
     """Piecewise eased expression for an animated value."""
-    expr = n(frames[-1][key])
-    for a, b in reversed(list(zip(frames, frames[1:]))):
+    frames = plain_keys(frames)
+    pieces = []
+    for a, b in zip(frames, frames[1:]):
         span = b["t"] - a["t"]
         if span <= 1e-6:
             continue
         p = f"clip(({T}-{n(a['t'])})/{n(span)},0,1)" if a["t"] >= 0 else f"clip(({T}+{n(-a['t'])})/{n(span)},0,1)"
         curve = {"linear": p, "ease_in": f"pow({p},2)", "ease_out": f"(1-pow(1-{p},2))",
-                 "ease_in_out": f"(pow({p},2)*(3-2*{p}))", "hold": "0"}[a["ease"]]
-        expr = f"if(lt({T},{n(b['t'])}),{n(a[key])}+({n(b[key] - a[key])})*{curve},{expr})"
-    return expr
+                 "ease_in_out": f"(pow({p},2)*(3-2*{p}))", "hold": "0", "expo_out": f"(1-pow(2,-10*{p}))*1.000978",
+                 "overshoot": f"(1+2.70158*pow({p}-1,3)+1.70158*pow({p}-1,2))",
+                 "spring": f"(1-exp(-6.5*{p})*cos(15*{p}))", "bounce": f"(1-abs(cos(11*{p}))*pow(1-{p},1.6))"}[a["ease"]]
+        pieces.append((b["t"], n(a[key]) if abs(b[key] - a[key]) < 1e-9 else f"{n(a[key])}+({n(b[key] - a[key])})*{curve}"))
+    pieces.append((None, n(frames[-1][key])))
+
+    def choose(rows: list[tuple[Any, str]]) -> str:
+        """A balanced tree of ifs: FFmpeg limits how deep an expression may nest."""
+        if len(rows) == 1:
+            return rows[0][1]
+        half = len(rows) // 2
+        return f"if(lt({T},{n(rows[half - 1][0])}),{choose(rows[:half])},{choose(rows[half:])})"
+    return choose(pieces)
+
+
+def plain_keys(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keyframes with custom curves replaced by short straight steps, which every evaluator understands."""
+    if not any(isinstance(k["ease"], list) for k in frames):
+        return frames
+    out = []
+    for a, b in zip(frames, frames[1:]):
+        if not isinstance(a["ease"], list):
+            out.append(a)
+            continue
+        x1, y1, x2, y2 = a["ease"]
+        for i in range(16):
+            u = i / 16
+            px, py = (3 * (1 - u) ** 2 * u * p + 3 * (1 - u) * u * u * q + u ** 3 for p, q in ((x1, x2), (y1, y2)))
+            out.append({k: a["t"] + (b["t"] - a["t"]) * px if k == "t" else "linear" if k == "ease" else a[k] + (b[k] - a[k]) * py for k in a})
+    return [*out, frames[-1]]
 
 
 def _zoom_filter(frames: list[dict[str, Any]], fps: Fraction) -> str:
     """Animated camera using the perspective filter, whose sub-pixel sampling avoids zoompan's shake."""
     T = f"(on*{fps.denominator}/{fps.numerator})"
     z, cx, cy = (_ease_expr(frames, k, T) for k in ("scale", "x", "y"))
+    z = f"max(1,{z})"  # a springy curve may swing below 1, where there is no picture
     left = f"W*clip({cx}-0.5/({z}),0,1-1/({z}))"
     top = f"H*clip({cy}-0.5/({z}),0,1-1/({z}))"
     right, bottom = f"{left}+W/({z})", f"{top}+H/({z})"
@@ -93,6 +146,52 @@ def _color_filters(c: dict[str, Any], lut: str | None) -> list[str]:
         out.append("eq=" + ":".join(eq))
     if lut:
         out.append(f"lut3d=file={lut}")
+    wheels = [c.get(k) or [0, 0, 0] for k in ("lift", "gamma_wheel", "gain")]
+    if any(any(w) for w in wheels):  # worked out as smooth curves: FFmpeg's colorbalance skips some greys
+        channels = []
+        for k, name in enumerate(("red", "green", "blue")):
+            lift, gamma, gain = (w[k] for w in wheels)
+            pts = []
+            for i in range(11):
+                x = i / 10
+                y = max(0.0, x * (1 + gain * 0.5) + lift * 0.25 * (1 - x))
+                pts.append(f"{n(x)}/{n(min(1.0, y ** (2 ** -gamma)))}")
+            channels.append(f"{name}='{' '.join(pts)}'")
+        out.append("curves=" + ":".join(channels) + ":interp=pchip")
+    if c.get("curves"):
+        out.append("curves=" + ":".join(f"{k}='{' '.join(f'{n(x)}/{n(y)}' for x, y in pts)}'" for k, pts in c["curves"].items()) + ":interp=pchip")
+    for q in c.get("isolate") or []:
+        out.append(f"huesaturation=hue={n(q['hue'])}:saturation={n(q['saturation'])}:intensity={n(q['brightness'])}:colors={HUES[q['range']]}:strength=1")
+    if c.get("vibrance"):
+        out.append(f"vibrance=intensity={n(c['vibrance'])}")
+    return out
+
+
+def _volume_filter(keys: list[dict[str, Any]], T: str = "t") -> list[str]:
+    """Volume drawn over time; small audio frames keep the moves smooth."""
+    if not keys:
+        return []
+    return ["asetnsamples=n=240:p=0", f"volume='pow(10,({_ease_expr(keys, 'db', T)})/20)':eval=frame"]
+
+
+def _shape_filters(a: dict[str, Any] | None) -> list[str]:
+    """EQ, dynamics and pan for a clip, a sound or a bus."""
+    if not a:
+        return []
+    out = [f"{k}=f={n(a[k])}" for k in ("highpass", "lowpass") if a.get(k)]
+    if a.get("gate_db") is not None:
+        out.append(f"agate=threshold={n(10 ** (a['gate_db'] / 20))}:ratio=4:range=0.06:attack=5:release=150")
+    for b in a.get("eq", []):
+        name = {"bell": "equalizer", "low_shelf": "lowshelf", "high_shelf": "highshelf"}[b["type"]]
+        out.append(f"{name}=f={n(b['freq'])}:t=q:w={n(b['q'])}:g={n(b['gain'])}")
+    if a.get("compress"):
+        k = a["compress"]
+        out.append(f"acompressor=threshold={n(-12 - 16 * k)}dB:ratio={n(1.5 + 4.5 * k)}:attack=8:release=140:makeup={n(10 ** (6 * k / 20))}")
+    if a.get("pan"):
+        v = a["pan"]
+        out.append(f"pan=stereo|c0={n(min(1, 1 - v))}*c0|c1={n(min(1, 1 + v))}*c1")
+    if a.get("pitch"):
+        out.append(f"rubberband=pitch={n(2 ** (a['pitch'] / 12))}")
     return out
 
 
@@ -132,8 +231,9 @@ TONEMAP = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable
 
 class Renderer:
     def __init__(self, doc: dict[str, Any], *, resolve: Callable[[str], Path], cache_dir: Path, prof: dict[str, Any],
-                 cancel: threading.Event | None = None, progress: Progress = lambda m, p: None) -> None:
-        self.doc, self.resolve, self.cache, self.prof = doc, resolve, cache_dir, prof
+                 cancel: threading.Event | None = None, progress: Progress = lambda m, p: None, proxy: Callable[[str], Path | None] = lambda m: None) -> None:
+        doc = {**doc, **{track: [] for track in doc.get("hidden", [])}}
+        self.doc, self.resolve, self.cache, self.prof, self.proxy = doc, resolve, cache_dir, prof, proxy
         self.cancel, self.progress = cancel, progress
         self.fps = fps_fraction(doc["output"]["fps"])
         self.W, self.H = prof["w"], prof["h"]
@@ -151,9 +251,10 @@ class Renderer:
 
     # ---- stage 1: one segment per clip
     def segment_key(self, row: dict[str, Any]) -> str:
-        c = {k: v for k, v in row["clip"].items() if k not in ("id", "origin", "transition")}
+        c = {k: v for k, v in row["clip"].items() if k not in ("id", "origin", "transition", "audio_lead", "audio_lag")}
         shas = [self.doc["media"][m]["sha256"] for m in (c.get("media_id"), c["color"].get("lut_media_id"), (c.get("audio_from") or {}).get("media_id")) if m]
-        return _digest([RENDERER_VERSION, c, shas, row["frames"], str(self.fps), self.W, self.H,
+        light = c["kind"] == "media" and self.proxy(c["media_id"]) is not None
+        return _digest([RENDERER_VERSION, c, shas, light, row["frames"], str(self.fps), self.W, self.H,
                         self.doc["output"]["background"], self.prof["segment"]])
 
     def segment(self, row: dict[str, Any]) -> Path:
@@ -185,7 +286,10 @@ class Renderer:
                 self.run(["-ss", n(min(c["at"], max(0, media["duration"] - 0.1))), *SAFE_INPUT, "-i", src, *tone, "-frames:v", "1", "still.png"], work)
                 inputs = ["-loop", "1", "-framerate", R, "-i", "still.png"]
             else:
-                src = str(self.resolve(c["media_id"]))
+                small = self.proxy(c["media_id"])
+                if small:
+                    media = {**media, **probe(small), "hdr": False}
+                src = str(small or self.resolve(c["media_id"]))
                 inputs = [*seek, *SAFE_INPUT, "-i", src]
                 if media.get("hdr"):
                     chain.append(TONEMAP)
@@ -232,6 +336,7 @@ class Renderer:
             if c["zoom"]:
                 chain.append("format=yuv420p," + _zoom_filter(c["zoom"], self.fps))
             chain += _effect_filters(c["effects"], self.scale)
+            chain += effects.build(c.get("fx") or [], W, H, float(self.fps), work)
             if c["fade_in"] > 0:
                 chain.append(f"fade=t=in:st=0:d={n(min(c['fade_in'], dur))}")
             if c["fade_out"] > 0:
@@ -266,8 +371,10 @@ class Renderer:
                 if c["clean_voice"]:
                     a += ["highpass=f=80", "afftdn=nr=12:nf=-35:tn=1", "equalizer=f=250:t=q:w=1:g=-2", "equalizer=f=3500:t=q:w=1:g=2",
                           "deesser", "acompressor=threshold=-20dB:ratio=3:attack=8:release=160:makeup=2"]
+                a += _shape_filters(c.get("shape"))
                 if c["volume_db"]:
                     a.append(f"volume={n(c['volume_db'])}dB")
+                a += _volume_filter(c.get("volume_keys") or [])
                 # Always at least an 8 ms fade at each edge: inaudible, but stops clicks on hard cuts.
                 fi, fo = max(0.008, min(c["fade_in"], dur)), max(0.008, min(c["fade_out"], dur))
                 a += [AFMT, f"apad,atrim=end_sample={samples}", f"afade=t=in:d={n(fi)}", f"afade=t=out:st={n(max(0, dur - fo))}:d={n(fo)}"]
@@ -318,26 +425,12 @@ class Renderer:
         work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
         work.mkdir()
         try:
-            # Clips joined by hard cuts are read as one input, so hundreds of cuts stay cheap.
-            groups: list[list[int]] = []
-            for i, row in enumerate(self.rows):
-                if i and not row["overlap"]:
-                    groups[-1].append(i)
-                else:
-                    groups.append([i])
-            base_inputs: list[str] = []
-            for g, members in enumerate(groups):
-                lines = ["ffconcat version 1.0"]
-                for i in members:
-                    lines += [f"file '{segs[i].resolve().as_posix()}'".replace("\\", "/"), f"duration {float(self.rows[i]['frames'] / self.fps):.9f}"]
-                text = "\n".join(lines) + "\n"
-                (work / f"g{g}.ffconcat").write_text(text, encoding="utf-8")
-                base_inputs += ["-f", "concat", "-safe", "0", "-i", f"g{g}.ffconcat"]
+            groups, base_inputs = self._join(segs, work)
             self.progress("Mixing sound", 62)
             loudness = self.mix_audio(work, groups, base_inputs)
             self.progress("Compositing", 68)
             self.composite(work, groups, base_inputs, loudness["gain_db"])
-            result = work / "out.mp4"
+            result = work / f"out.{self.prof.get('ext', 'mp4')}"
             info = probe(result)
             if abs(info["duration"] - self.total) > 0.15 or (info["width"], info["height"]) != (self.W, self.H) or not info["has_audio"]:
                 raise MediaError(f"The render failed verification: expected {self.total:.2f}s {self.W}x{self.H}, got {info}.")
@@ -347,7 +440,60 @@ class Renderer:
             shutil.rmtree(work, ignore_errors=True)
         return {"duration": round(self.total, 3), "width": self.W, "height": self.H, "size_mb": round(out.stat().st_size / 1e6, 2), **self.stats}
 
-    def mix_audio(self, work: Path, groups: list[list[int]], base_inputs: list[str]) -> dict[str, float]:
+    def _join(self, segs: list[Path], work: Path) -> tuple[list[list[int]], list[str]]:
+        # Clips joined by hard cuts are read as one input, so hundreds of cuts stay cheap.
+        groups: list[list[int]] = []
+        for i, row in enumerate(self.rows):
+            if i and not row["overlap"]:
+                groups[-1].append(i)
+            else:
+                groups.append([i])
+        base_inputs: list[str] = []
+        for g, members in enumerate(groups):
+            lines = ["ffconcat version 1.0"]
+            for i in members:
+                lines += [f"file '{segs[i].resolve().as_posix()}'".replace("\\", "/"), f"duration {float(self.rows[i]['frames'] / self.fps):.9f}"]
+            text = "\n".join(lines) + "\n"
+            (work / f"g{g}.ffconcat").write_text(text, encoding="utf-8")
+            base_inputs += ["-f", "concat", "-safe", "0", "-i", f"g{g}.ffconcat"]
+        return groups, base_inputs
+
+    def stems(self, folder: Path) -> list[Path]:
+        """Speech, music and effects as separate, equally long 24-bit files that add up to the mix."""
+        self.prune_cache()
+        segs = [self.segment(row) for row in self.rows]
+        work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
+        work.mkdir()
+        try:
+            groups, base_inputs = self._join(segs, work)
+            gain = self.mix_audio(work, groups, base_inputs)["gain_db"]
+            folder.mkdir(parents=True, exist_ok=True)
+            out = []
+            for k, name in enumerate(("speech", "music", "effects")):
+                self.progress(f"Writing the {name} stem", 40 + 20 * k)
+                self.mix_audio(work, groups, base_inputs, only=name)
+                self.run(["-i", "mix.wav", "-af", f"volume={n(gain)}dB", "-c:a", "pcm_s24le", "stem.wav"], work)
+                out.append((work / "stem.wav").replace(folder / f"{name}.wav"))
+            return out
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def sound(self, out: Path, codec: list[str]) -> None:
+        """Only the finished mix, at the same loudness and ceiling as in the film."""
+        work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
+        work.mkdir()
+        try:
+            segs = []
+            for i, row in enumerate(self.rows):
+                self.progress(f"Preparing clip {i + 1} of {len(self.rows)}", 70 * i / len(self.rows))
+                segs.append(self.segment(row))
+            gain = self.mix_audio(work, *self._join(segs, work))["gain_db"]
+            self.run(["-i", "mix.wav", "-af", LIMIT.format(gain=n(gain)), *codec, str(out)], work)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def mix_audio(self, work: Path, groups: list[list[int]], base_inputs: list[str], only: str | None = None) -> dict[str, float]:
+        """Mix every bus and measure the result. only: leave just one bus sounding (for stems)."""
         total_samples = round(self.frames / self.fps * SR)
         graph, inputs = [], list(base_inputs)
         for g, members in enumerate(groups):
@@ -358,9 +504,36 @@ class Renderer:
             overlap = float(self.rows[groups[g][0]]["overlap"] / self.fps)
             graph.append(f"[{label}][ga{g}]acrossfade=d={overlap:.6f}:c1=qsin:c2=qsin[gx{g}]")
             label = f"gx{g}"
+        buses = self.doc["master"].get("buses", {})
         speech, effects, music = [label], [], []
         duck_any = False
         index = len(groups)
+        # J-cuts and L-cuts: one clip's own sound plays over its neighbour's picture, in place of the neighbour's sound.
+        hushed: list[tuple[float, float]] = []
+        steady: list[str] = []  # music that does not dip under speech
+        for row in self.rows:
+            c = row["clip"]
+            if c["kind"] != "media" or c["muted"] or not (c.get("audio_lead") or c.get("audio_lag")):
+                continue
+            other = c.get("audio_from")
+            source, shift = (other["media_id"], other["offset"]) if other else (c["media_id"], 0.0)
+            if not self.doc["media"][source]["has_audio"]:
+                continue
+            for length, at, begin in ((c.get("audio_lead") or 0, row["start"] - (c.get("audio_lead") or 0), c["in"] - (c.get("audio_lead") or 0) * c["speed"]),
+                                      (c.get("audio_lag") or 0, row["end"], c["out"])):
+                length = min(length, self.total - at)
+                if length <= 0.01 or at < 0:
+                    continue
+                hushed.append((at, at + length))
+                inputs += ["-ss", n(max(0.0, begin + shift)), "-t", n(length * c["speed"] + 0.2), *SAFE_INPUT, "-i", str(self.resolve(source))]
+                f = ["aresample=async=1:first_pts=0", AFMT, *_atempo(c["speed"]), *_shape_filters(c.get("shape")), f"atrim=end={n(length)}", "asetpts=PTS-STARTPTS",
+                     f"volume={n(c['volume_db'])}dB", f"afade=t=in:d={n(min(0.03, length / 2))}", f"afade=t=out:st={n(max(0, length - 0.01))}:d=0.01", f"adelay={round(at * 1000)}:all=1", AFMT]
+                graph.append(f"[{index}:a:0]{','.join(f)}[s{index}]")
+                speech.append(f"s{index}")
+                index += 1
+        if hushed:
+            graph.append(f"[{label}]asetnsamples=n=240:p=0,volume=0:enable='{'+'.join(f'between(t,{n(a)},{n(b)})' for a, b in hushed)}'[hushed]")
+            speech[0] = "hushed"
         for it in self.doc["audio"] + [o for o in self.doc["overlays"] if not o["muted"]]:
             media = self.doc["media"][it["media_id"]]
             if it["start"] >= self.total or not media["has_audio"]:
@@ -373,17 +546,17 @@ class Renderer:
                 continue
             f = ["aresample=async=1:first_pts=0", AFMT]
             if loop:  # loop the trimmed part itself, so the music restarts from `in`
-                f += [f"atrim=start={n(it['in'])}", "asetpts=PTS-STARTPTS", f"aloop=loop=-1:size={round((media['duration'] - it['in']) * SR)}"]
+                f += [f"atrim=start={n(it['in'])}" + (f":end={n(it['loop_out'])}" if it.get("loop_out") else ""), "asetpts=PTS-STARTPTS", f"aloop=loop=-1:size={round(((it.get('loop_out') or media['duration']) - it['in']) * SR)}"]
                 inputs += [*SAFE_INPUT, "-i", str(self.resolve(it["media_id"]))]
             else:
                 inputs += ["-ss", n(it["in"]), "-t", n(length * speed + 0.2), *SAFE_INPUT, "-i", str(self.resolve(it["media_id"]))]
-            f += [*_atempo(speed), f"atrim=end={n(length)}", "asetpts=PTS-STARTPTS", f"volume={n(it['volume_db'])}dB"]
+            f += [*_atempo(speed), f"atrim=end={n(length)}", "asetpts=PTS-STARTPTS", *_shape_filters(it.get("shape")), f"volume={n(it['volume_db'])}dB", *_volume_filter(it.get("volume_keys") or [])]
             fi, fo = max(0.005, min(it["fade_in"], length / 2)), max(0.005, min(it["fade_out"], length / 2))
             f += [f"afade=t=in:d={n(fi)}", f"afade=t=out:st={n(length - fo)}:d={n(fo)}", f"adelay={round(it['start'] * 1000)}:all=1", AFMT]
             graph.append(f"[{index}:a:0]{','.join(f)}[s{index}]")
-            if it.get("duck"):
-                duck_any = True
-                music.append(f"s{index}")
+            if it.get("duck") or it.get("role") == "bgm":
+                duck_any = duck_any or bool(it.get("duck"))
+                (music if it.get("duck") else steady).append(f"s{index}")
             elif it.get("role") == "voiceover":
                 speech.append(f"s{index}")
             else:
@@ -394,7 +567,17 @@ class Renderer:
             graph.append("".join(f"[{x}]" for x in labels) + f"amix=inputs={len(labels)}:normalize=0:duration=longest,apad,atrim=end_sample={total_samples}[{name}]")
             return name
 
-        parts = [bus(speech, "speech")]
+        def fader(label: str, name: str) -> str:
+            """Bus EQ, dynamics and level."""
+            b = buses.get(name, {})
+            silent = b.get("muted") or (only and only != name)
+            chain = _shape_filters(b) + ([f"volume={n(b['volume_db'])}dB"] if b.get("volume_db") else []) + (["volume=0"] if silent else [])
+            if not chain:
+                return label
+            graph.append(f"[{label}]{','.join(chain)},{AFMT}[{name}_bus]")
+            return f"{name}_bus"
+
+        parts, tune = [bus(speech, "speech")], []
         if duck_any:
             bus(music, "music")
             duck = self.doc["master"]["duck_db"]
@@ -408,9 +591,17 @@ class Renderer:
             graph.append(f"[mducked]volume={n(1 - floor)}[mw]")
             graph.append(f"[mdry]volume={n(floor)}[md]")
             graph.append("[mw][md]amix=inputs=2:normalize=0[musicd]")
-            parts = ["speech_out", "musicd"]
-        graph.append("".join(f"[{x}]" for x in parts + effects) + f"amix=inputs={len(parts + effects)}:normalize=0:duration=longest,"
-                     f"apad,atrim=end_sample={total_samples},ebur128=peak=true:framelog=quiet[mix]")
+            parts, tune = ["speech_out"], ["musicd"]
+        tune += steady
+        parts = [fader(parts[0], "speech")]
+        if tune:
+            parts.append(fader(bus(tune, "tune") if len(tune) > 1 else tune[0], "music"))
+        if effects:
+            parts.append(fader(bus(effects, "fx"), "effects"))
+        master = buses.get("master", {})
+        finish = _shape_filters(master) + ([f"volume={n(master['volume_db'])}dB"] if master.get("volume_db") else []) + (["volume=0"] if master.get("muted") else [])
+        graph.append("".join(f"[{x}]" for x in parts) + f"amix=inputs={len(parts)}:normalize=0:duration=longest,"
+                     f"{''.join(x + ',' for x in finish)}apad,atrim=end_sample={total_samples},ebur128=peak=true:framelog=quiet[mix]")
         (work / "audio.txt").write_text(";\n".join(graph), encoding="utf-8")
         log = self.run([*inputs, "-/filter_complex", "audio.txt", "-map", "[mix]", "-c:a", "pcm_f32le", "mix.wav"], work)
         loud = parse_loudness(log)
@@ -426,8 +617,9 @@ class Renderer:
         label = "gv0"
         for g in range(1, len(groups)):
             row = self.rows[groups[g][0]]
-            graph.append(f"[{label}][gv{g}]xfade=transition={row['clip']['transition']['type']}:"
-                         f"duration={float(row['overlap'] / self.fps):.6f}:offset={float(row['start_frame'] / self.fps):.6f}[xv{g}]")
+            kind, length, begin = row["clip"]["transition"]["type"], float(row["overlap"] / self.fps), float(row["start_frame"] / self.fps)
+            graph.append(f"[{label}][gv{g}]xfade=transition={effects.STYLED_JOINS.get(kind, kind)}:duration={length:.6f}:offset={begin:.6f}"
+                         f"{effects.styled_join(kind, begin, length, self.W, self.H, f'join{g}', work)}[xv{g}]")
             label = f"xv{g}"
         index = len(groups)
         for it in sorted(self.doc["overlays"], key=lambda o: o["layer"]):
@@ -444,17 +636,44 @@ class Renderer:
                 if media.get("hdr"):
                     f.append(TONEMAP)
                 f.append(f"setpts=PTS/{n(it['speed'])},fps=fps={R}:start_time=0")
+            ow = self.W if it["fullscreen"] else max(2, round(self.W * it["width"] / 2) * 2)
+            cut = it.get("crop") or {"left": 0, "top": 0, "right": 0, "bottom": 0}
+            part = (1 - cut["left"] - cut["right"], 1 - cut["top"] - cut["bottom"])
+            if it.get("crop"):
+                f.append(f"crop=iw*{n(part[0])}:ih*{n(part[1])}:iw*{n(cut['left'])}:ih*{n(cut['top'])}")
+            oh = self.H if it["fullscreen"] else max(2, round(ow * (media["height"] * part[1]) / (media["width"] * part[0]) / 2) * 2)
             if it["fullscreen"]:
-                f.append(f"scale={self.W}:{self.H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop={self.W}:{self.H}")
+                f.append(f"scale={ow}:{oh}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop={ow}:{oh}")
             else:
-                f.append(f"scale={max(2, round(self.W * it['width'] / 2) * 2)}:-2:flags=lanczos")
+                f.append(f"scale={ow}:{oh}:flags=lanczos")
             f.append("setsar=1")
+            if it.get("color"):
+                lut = None
+                if it["color"].get("lut_media_id"):
+                    lut = f"grade{index}.cube"
+                    shutil.copyfile(self.resolve(it["color"]["lut_media_id"]), work / lut)
+                f += _color_filters(it["color"], lut)
             if it["chroma_key"]:
                 f.append(f"chromakey=color={it['chroma_key'].replace('#', '0x')}:similarity={n(it['chroma_similarity'])}:blend=0.06,despill=type={_despill(it['chroma_key'])}")
             f.append("format=yuva420p")
-            if it["opacity"] < 1:
+            f += effects.build(it.get("fx") or [], ow, oh, float(self.fps), work, f"of{index}_", alpha=True)
+            if it.get("corners"):
+                # Pinned on a slightly larger clear canvas, so what lies outside the corners is see-through.
+                pts = [v for q in (it["corners"][i] for i in (0, 1, 3, 2)) for v in (f"{n(q[0] * ow + 4)}", f"{n(q[1] * oh + 4)}")]
+                f.append(f"format=yuva444p,pad={ow + 8}:{oh + 8}:4:4:color=black@0,perspective=" + ":".join(f"{k}={v}" for k, v in zip(("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"), pts)) +
+                         f":sense=destination:interpolation=linear,crop={ow}:{oh}:4:4,format=yuva420p")
+            keys = it.get("keys") or []
+            if it["opacity"] < 1 and not keys:
                 f.append(f"colorchannelmixer=aa={n(it['opacity'])}")
-            if it["rotation"]:
+            used, feed = 1, f"[{index}:v:0]"
+            if it.get("mask"):
+                _draw_mask(it["mask"], ow, oh, work / f"mask{index}.png")
+                inputs += ["-loop", "1", "-framerate", R, "-i", f"mask{index}.png"]
+                graph.append(f"{feed}{','.join(f)},split[ma{index}][mb{index}];[mb{index}]alphaextract[mc{index}];"
+                             f"[{index + 1}:v:0]format=gray,setsar=1[md{index}];[mc{index}][md{index}]blend=all_mode=multiply:shortest=1[me{index}];"
+                             f"[ma{index}][me{index}]alphamerge[mf{index}]")
+                used, feed, f = 2, f"[mf{index}]", []
+            if it["rotation"] and not keys:
                 f.append(f"rotate=a={n(it['rotation'])}*PI/180:ow=rotw({n(it['rotation'])}*PI/180):oh=roth({n(it['rotation'])}*PI/180):c=none")
             if it["fade_in"] > 0:
                 f.append(f"fade=t=in:st=0:d={n(min(it['fade_in'], length))}:alpha=1")
@@ -462,23 +681,45 @@ class Renderer:
                 d = min(it["fade_out"], length)
                 f.append(f"fade=t=out:st={n(length - d)}:d={n(d)}:alpha=1")
             f.append(f"trim=duration={n(length)},setpts=PTS-STARTPTS+{n(it['start'])}/TB")
-            graph.append(f"[{index}:v:0]{','.join(f)}[o{index}]")
-            pos = "0:0" if it["fullscreen"] else f"W*{n(it['x'])}-w/2:H*{n(it['y'])}-h/2"
-            graph.append(f"[{label}][o{index}]overlay={pos}:eof_action=pass:enable='between(t,{n(it['start'])},{n(it['start'] + length)})'[c{index}]")
+            x, y = n(it["x"]), n(it["y"])
+            if keys:
+                T = f"(t-{n(it['start'])})"
+                if any(k["opacity"] < 1 for k in keys):
+                    rate = float(self.fps)
+                    (work / f"fade{index}.cmd").write_text("".join(
+                        f"{it['start'] + k / rate:.4f} colorchannelmixer@o{index} aa {max(0.0, min(1.0, key_value(keys, 'opacity', k / rate))):.4f};\n" for k in range(int(length * rate) + 1)), encoding="utf-8")
+                    f.append(f"sendcmd=f=fade{index}.cmd,colorchannelmixer@o{index}=aa={n(min(1, keys[0]['opacity']))}")
+                if any(k["rotation"] for k in keys):
+                    f.append(f"rotate=a='({_ease_expr(keys, 'rotation', T)})*PI/180':ow='hypot(iw,ih)':oh=ow:c=none")
+                if any(abs(k["scale"] - 1) > 1e-6 for k in keys):
+                    size = f"max(0.005,{_ease_expr(keys, 'scale', T)})"
+                    f.append(f"scale=w='max(2,iw*{size})':h='max(2,ih*{size})':eval=frame:flags=bicubic")
+                x, y = f"({_ease_expr(keys, 'x', T)})", f"({_ease_expr(keys, 'y', T)})"
+            graph.append(f"{feed}{','.join(f)}[o{index}]")
+            pos = "0:0" if it["fullscreen"] else f"x='W*{x}-w/2':y='H*{y}-h/2'"
+            when = f"eof_action=pass:enable='between(t,{n(it['start'])},{n(it['start'] + length)})'"
+            if it.get("blend", "normal") != "normal":
+                # Blend on a full-size copy, then show that copy only where the overlay is.
+                graph.append(f"[{label}]split=3[ba{index}][bb{index}][bt{index}];[bt{index}]format=yuva420p,colorchannelmixer=aa=0[bz{index}];"
+                             f"[bz{index}][o{index}]overlay={pos}:{when}:format=auto,split[bo{index}][bp{index}];[bp{index}]alphaextract[bm{index}];"
+                             f"[bo{index}]format=gbrp[bq{index}];[bb{index}]format=gbrp[br{index}];[bq{index}][br{index}]blend=all_mode={it['blend']},format=yuv420p[bs{index}];"
+                             f"[bs{index}][bm{index}]alphamerge[bv{index}];[ba{index}][bv{index}]overlay=0:0:{when}[c{index}]")
+            else:
+                graph.append(f"[{label}][o{index}]overlay={pos}:{when}[c{index}]")
             label = f"c{index}"
-            index += 1
+            index += used
         last = f"trim=end_frame={self.frames},format=yuv420p"
         if self.doc["texts"] or self.doc["captions"]:
             (work / "titles.ass").write_text(build_ass(self.doc), encoding="utf-8")
             last = "ass=titles.ass," + last
         graph.append(f"[{label}]{last}[v]")
         # Limit at 4x sample rate so peaks between samples also stay under -1 dBTP.
-        graph.append(f"[{index}:a]volume={n(gain_db)}dB,aresample={SR * 4},alimiter=limit=0.84:attack=5:release=60:level=0,aresample={SR}[a]")
+        graph.append(f"[{index}:a]{LIMIT.format(gain=n(gain_db))}[a]")
         inputs += ["-i", "mix.wav"]
         (work / "video.txt").write_text(";\n".join(graph), encoding="utf-8")
         tail = ["-map", "[v]", "-map", "[a]"]
-        mux = ["-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-               "-r", R, "-c:a", "aac", "-b:a", "256k", "-ar", str(SR), "-movflags", "+faststart", "out.mp4"]
+        mux = ["-pix_fmt", self.prof.get("pix_fmt", "yuv420p"), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+               "-r", R, *self.prof.get("audio", ["-c:a", "aac", "-b:a", "256k"]), "-ar", str(SR), "-movflags", "+faststart", f"out.{self.prof.get('ext', 'mp4')}"]
         tick = lambda t: self.progress("Compositing", 68 + 31 * min(1.0, t / self.total))  # noqa: E731
         cmd = [*inputs, "-/filter_complex", "video.txt", *tail]
         try:
@@ -490,6 +731,41 @@ class Renderer:
             self.progress("GPU encoder unavailable, using CPU", 68)
             codec = "libx265" if "hevc_nvenc" in self.prof["final"] else "libx264"
             self.run([*cmd, "-c:v", codec, "-preset", "medium", "-crf", "18", *mux], work, tick)
+
+
+def key_value(keys: list[dict[str, Any]], name: str, t: float) -> float:
+    """Value of an animated property at time t; the same curves as _ease_expr, worked out here."""
+    keys = plain_keys(keys)
+    if t <= keys[0]["t"]:
+        return keys[0][name]
+    for a, b in zip(keys, keys[1:]):
+        if t < b["t"]:
+            p = (t - a["t"]) / (b["t"] - a["t"])
+            k = {"linear": p, "ease_in": p * p, "ease_out": 1 - (1 - p) ** 2, "ease_in_out": p * p * (3 - 2 * p), "hold": 0.0,
+                 "expo_out": (1 - 2 ** (-10 * p)) * 1.000978, "overshoot": 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2,
+                 "spring": 1 - math.exp(-6.5 * p) * math.cos(15 * p), "bounce": 1 - abs(math.cos(11 * p)) * (1 - p) ** 1.6}[a["ease"]]
+            return a[name] + (b[name] - a[name]) * k
+    return keys[-1][name]
+
+
+def _draw_mask(m: dict[str, Any], w: int, h: int, out: Path) -> None:
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    big = Image.new("L", (w * 2, h * 2), 0)  # drawn double size for smooth edges
+    draw = ImageDraw.Draw(big)
+    box = [m["x"] * w * 2, m["y"] * h * 2, min(1, m["x"] + m["w"]) * w * 2 - 1, min(1, m["y"] + m["h"]) * h * 2 - 1]
+    if m["shape"] == "ellipse":
+        draw.ellipse(box, fill=255)
+    elif m["shape"] == "polygon":
+        draw.polygon([(x * w * 2, y * h * 2) for x, y in m["points"]], fill=255)
+    elif m["shape"] == "rounded":
+        draw.rounded_rectangle(box, radius=min(box[2] - box[0], box[3] - box[1]) * 0.12, fill=255)
+    else:
+        draw.rectangle(box, fill=255)
+    img = big.resize((w, h), Image.LANCZOS)
+    if m["feather"]:
+        img = img.filter(ImageFilter.GaussianBlur(m["feather"] * min(w, h) / 2))
+    (ImageChops.invert(img) if m["invert"] else img).save(out)
 
 
 def _despill(color: str) -> str:
@@ -518,7 +794,24 @@ def _motion(kind: str, x: int, y: int, W: int, H: int) -> str:
         "pop": f"\\pos({x},{y})\\fad(60,80)\\fscx70\\fscy70\\t(0,130,\\fscx106\\fscy106)\\t(130,220,\\fscx100\\fscy100)",
         "slide_up": f"\\move({x},{y + H // 12},{x},{y},0,280)\\fad(180,200)",
         "slide_left": f"\\move({x - W // 8},{y},{x},{y},0,300)\\fad(180,200)",
-    }[kind]
+        "blur_in": f"\\pos({x},{y})\\blur{H // 40}\\t(0,450,\\blur0)\\fad(300,200)",
+    }.get(kind, f"\\pos({x},{y})\\fad(0,200)")
+
+
+def _by_part(text: str, kind: str, length: float) -> str:
+    """Text that appears letter by letter, word by word or line by line."""
+    unit, how = kind.split("_")
+    parts = list(text) if unit == "letter" else [w for w in re.split(r"(\s+)", text) if w] if unit == "word" else re.split(r"(\n)", text)
+    count = sum(1 for p in parts if p.strip())
+    gap, rise, out, k = min({"letter": 45, "word": 130, "line": 350}[unit], length * 600 / max(1, count)), {"letter": 140, "word": 180, "line": 350}[unit], [], 0
+    for part in parts:
+        if part.strip():
+            a = round(k * gap)
+            grow = f"\\fscy30\\t({a},{a + rise},\\fscy112)\\t({a + rise},{a + rise + 90},\\fscy100)" if how == "pop" else ""
+            out.append(f"{{\\alpha&HFF&{grow}\\t({a},{a + rise},\\alpha&H00&)}}")
+            k += 1
+        out.append(_ass_text(part))
+    return "".join(out)
 
 
 def build_ass(doc: dict[str, Any]) -> str:
@@ -543,11 +836,25 @@ def build_ass(doc: dict[str, Any]) -> str:
         style(f"T{i}", t)
         x, y = round(t["x"] * W), round(t["y"] * H)
         tags = _motion(t["animation"], x, y, W, H)
-        if t["animation"] == "typewriter":
+        if t.get("keys"):
+            fps = float(fps_fraction(doc["output"]["fps"]))
+            count = max(1, round((t["end"] - t["start"]) * fps))
+            last = None
+            for k in range(count + 1):  # one line per frame, joined while nothing changes
+                v = {q: key_value(t["keys"], q, k / fps) for q in ("x", "y", "scale", "opacity", "rotation")} if k < count else None
+                tags_now = None if v is None else (f"\\pos({v['x'] * W:.1f},{v['y'] * H:.1f})\\fscx{v['scale'] * 100:.1f}\\fscy{v['scale'] * 100:.1f}"
+                                                   f"\\frz{-v['rotation']:.2f}\\alpha&H{round(255 * (1 - max(0, min(1, v['opacity'])))):02X}&")
+                if last is None or tags_now != last[1]:
+                    if last:
+                        event(5, t["start"] + last[0] / fps, t["start"] + k / fps, f"T{i}", last[1], _ass_text(t["text"]))
+                    last = (k, tags_now)
+        elif t["animation"] == "typewriter":
             span = min(0.05 * len(t["text"]), (t["end"] - t["start"]) * 0.6)
             step = span / max(1, len(t["text"]))
             body = "".join(f"{{\\alpha&HFF&\\t({round(k * step * 1000)},{round(k * step * 1000) + 1},\\alpha&H00&)}}{_ass_text(ch)}" for k, ch in enumerate(t["text"]))
             event(5, t["start"], t["end"], f"T{i}", tags, body)
+        elif t["animation"].startswith(("letter_", "word_", "line_")):
+            event(5, t["start"], t["end"], f"T{i}", tags, _by_part(t["text"], t["animation"], t["end"] - t["start"]))
         else:
             event(5, t["start"], t["end"], f"T{i}", tags, _ass_text(t["text"]))
 
