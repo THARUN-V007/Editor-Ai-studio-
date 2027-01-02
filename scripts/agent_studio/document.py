@@ -422,6 +422,17 @@ def _base_clip(kind: str, dur: float) -> dict[str, Any]:
             "zoom": [], "color": {}, "effects": {}, "blur_regions": [], "track": [], "audio_from": None}
 
 
+def _mirror(c: dict[str, Any], length: float) -> None:
+    """Turn everything timed inside a clip round, for playing it backwards."""
+    for name in ("zoom", "volume_keys"):
+        if c.get(name):
+            eases = [k["ease"] for k in c[name]][:-1][::-1] + ["linear"]  # an ease belongs to the move that follows its keyframe
+            c[name] = [{**k, "t": _r(max(0.0, length - k["t"])), "ease": {"ease_in": "ease_out", "ease_out": "ease_in"}.get(e, e) if isinstance(e, str) else e} for k, e in zip(reversed(c[name]), eases)]
+    for g in [*c["blur_regions"], *(c.get("fx") or [])]:
+        a, b = g.get("start") or 0.0, g.get("end")
+        g["start"], g["end"] = _r(0.0 if b is None else max(0.0, length - b)), None if a <= 0 else _r(max(0.0, length - a))
+
+
 def _apply_clip_props(clip: dict[str, Any], p: dict[str, Any]) -> None:
     if p.get("speed") is not None and p["speed"] != clip["speed"]:
         if clip["kind"] != "media":
@@ -432,8 +443,12 @@ def _apply_clip_props(clip: dict[str, Any], p: dict[str, Any]) -> None:
         for g in clip["blur_regions"]:
             g["start"] = _r(g["start"] * ratio)
             g["end"] = None if g["end"] is None else _r(g["end"] * ratio)
+        for f in clip.get("fx") or []:
+            f.update({k: _r(f[k] * ratio) for k in ("start", "end") if f.get(k) is not None})
     if p.get("reverse") and (clip["out"] - clip["in"]) > 30:
         raise EditError("Reverse works on clips of up to 30 source seconds; split the clip first.")
+    if p.get("reverse") is not None and p["reverse"] != clip["reverse"] and clip["kind"] == "media":
+        _mirror(clip, (clip["out"] - clip["in"]) / (p.get("speed") or clip["speed"]))  # what was hidden at one end must stay hidden at the other
     for key in _CLIP_PROPS:
         if p.get(key) is not None:
             clip[key] = p[key]

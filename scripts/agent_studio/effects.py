@@ -297,7 +297,7 @@ def _recipe(fx: dict[str, Any], tag: str, W: int, H: int, fps: float, work: Path
 def build(stack: list[dict[str, Any]], W: int, H: int, fps: float, work: Path, prefix: str = "fx", alpha: bool = False) -> list[str]:
     """Filters for a stack of effects. alpha=True keeps the transparency of an overlay."""
     out = []
-    for k, fx in enumerate(stack):
+    for k, fx in enumerate(f for f in stack if f["name"] != "code"):  # code runs in its sandbox, after FFmpeg
         tag = f"{prefix}{k}"
         recipe = _recipe(fx, tag, W, H, fps, work) + ",setsar=1"
         timed = fx.get("start") or fx.get("end") is not None

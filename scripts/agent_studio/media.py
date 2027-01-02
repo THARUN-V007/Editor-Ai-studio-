@@ -15,7 +15,8 @@ VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mts", ".m2ts"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
 LUT_EXTS = {".cube"}
-MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS | AUDIO_EXTS | LUT_EXTS
+DRAWN_EXTS = {".gif", ".svg"}  # turned into a see-through film or picture when imported
+MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS | AUDIO_EXTS | LUT_EXTS | DRAWN_EXTS
 
 # Real media containers only: a playlist renamed to .mp4 must not make FFmpeg open other files or URLs.
 SAFE_INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist",
@@ -125,6 +126,69 @@ def probe(path: Path) -> dict[str, Any]:
     if audio:
         return {"kind": "audio", "duration": round(dur, 3), "has_audio": True}
     raise MediaError(f"{path.name} has no usable video or audio.")
+
+
+def needs_drawing(path: Path) -> bool:
+    """GIF, SVG and moving WebP: FFmpeg would lose their movement, see-through parts or both."""
+    if path.suffix.lower() != ".webp":
+        return path.suffix.lower() in DRAWN_EXTS
+    from PIL import Image
+
+    try:
+        with Image.open(path) as img:
+            return getattr(img, "n_frames", 1) > 1
+    except Exception:
+        raise MediaError(f"{path.name} is not a valid image.") from None
+
+
+def draw_animation(path: Path, out: Path, seconds: float = 10.0) -> None:
+    """A GIF or moving WebP as a see-through film, repeated whole times until it lasts about `seconds`; a single picture as PNG."""
+    from PIL import Image
+
+    fps = 25
+    try:
+        with Image.open(path) as img:
+            w, h, count = img.width, img.height, getattr(img, "n_frames", 1)
+            if w * h > 4096 * 4096 or count > 3000:
+                raise MediaError(f"{path.name} is too large. Use at most 4096x4096 and 3000 frames.")
+            if count == 1:
+                img.convert("RGBA").save(out.with_suffix(".png"))
+                return
+            k = min(1.0, 1080 / max(w, h))
+            size = (max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2))
+            frames, times, t = [], [], 0.0
+            for i in range(count):
+                img.seek(i)
+                if len(frames) * size[0] * size[1] * 4 > 600 * 1024**2:
+                    raise MediaError(f"{path.name} is too long for its size. Make it shorter or smaller.")
+                frames.append(img.convert("RGBA").resize(size, Image.LANCZOS).tobytes())
+                times.append(t)
+                t += max(20, img.info.get("duration") or 100) / 1000
+    except MediaError:
+        raise
+    except Exception:
+        raise MediaError(f"{path.name} is not a valid animation.") from None
+    loops = max(1, min(200, round(seconds / t)))
+    proc = subprocess.Popen([ffmpeg_path(), "-v", "error", "-nostdin", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{size[0]}x{size[1]}", "-r", str(fps), "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", "-f", "mov", str(out.with_suffix(".mov"))],
+                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        i = 0
+        for n in range(max(1, round(loops * t * fps))):
+            now = (n / fps) % t
+            if now < times[i]:
+                i = 0
+            while i + 1 < len(times) and times[i + 1] <= now + 1e-6:
+                i += 1
+            proc.stdin.write(frames[i])
+        proc.stdin.close()
+        if proc.wait(120):
+            raise MediaError(f"{path.name} could not be converted.")
+    except OSError:
+        raise MediaError(f"{path.name} could not be converted.") from None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def grab_frame(path: Path, t: float, width: int, still: bool = False) -> bytes:

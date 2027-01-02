@@ -226,6 +226,8 @@ def story_notes(doc: dict[str, Any]) -> list[str]:
         info = doc["media"][mid].get("info", {})
         if info.get("source") and not info.get("licence"):
             notes.append(f"{mid} came from {info['source'][:120]} and has no licence noted. Check it may be used, then record it with set_media_info.")
+        if (info.get("licence") or "").upper().startswith("CC BY"):
+            notes.append(f"{mid} must be credited ({info['licence'][:120]}). get_credits writes the lines to paste under the video.")
         if info.get("ai_generated"):
             notes.append(f"{mid} is AI-generated. Compare its look with view_scopes or match_color, and disclose it where the platform asks.")
     return notes

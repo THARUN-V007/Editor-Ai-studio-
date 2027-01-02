@@ -68,12 +68,43 @@ Everything here is made on this computer, without AI models or downloads, and is
 | Tool | What it makes |
 | :--- | :--- |
 | `make_music` | Background music in 12 moods, composed to the exact length with a real ending. Returns its beats and sections |
-| `make_sound` | 26 sound effects: whoosh, riser, impact, pop, ding, typing, rain and more |
+| `make_sound` | 38 sound effects: whoosh, riser, impact, pop, typing, rain, record scratch, airhorn, crickets, sad trombone and more |
 | `make_graphic` | 16 animated graphics: charts, counters, countdowns, checklists, chats, typed code, lower thirds, quotes, confetti, snow |
 | `split_screen` | 2 to 9 shots at once in 10 layouts |
 | `pop_words` | Key words shown large at the moment they are spoken |
+| `make_title` | 14 lettering styles (gradient, neon, chrome, gold, fire, 3D, comic, meme...) with each letter moving, in any language including Tamil |
+| `make_background` | 17 moving backgrounds: gradients, aurora, liquid, synthwave, fire, bokeh, or your own shader |
 | `add_shape`, `make_voiceover` | Shapes, and narration in a Windows voice |
 | `make_thumbnail`, `export_gif` | A graded still with large words, and a short GIF |
+
+## Writing code
+
+When no tool fits, the AI writes one.
+
+| Tool | What it does |
+| :--- | :--- |
+| `make_animation` | Films any HTML, CSS, SVG, canvas or WebGL the AI writes, see-through where nothing is drawn. `test` shows frames and code errors and changes nothing |
+| `code_effect` | Runs the AI's GLSL over a clip, or one of 12 presets: hologram, underwater, comic ink, disintegrate, shockwave... |
+| `save_template`, `list_templates` | Keeps good code in `assets/agent_templates/` for other projects, and shows worked examples |
+
+The code is treated as hostile. It runs in the sandbox of the installed Chrome or Edge, in a throw-away profile, with no network (this computer included), no files and no access to the dashboard. A page that hangs is stopped. Code over footage runs after everything else, so it cannot uncover something blurred.
+
+## Finding things online
+
+| Tool | What it does |
+| :--- | :--- |
+| `find_media` | Searches blank meme templates (by name or feeling), pictures, sounds and clips, and returns a picture sheet to choose from |
+| `grab_media` | Downloads a result, or the best match for a query, and places it |
+| `make_meme` | Writes on a template or any picture and places it |
+| `get_credits` | The credit lines to publish, and what nobody has cleared |
+
+Sources: Imgflip (templates), Openverse and Wikimedia Commons, and Pixabay when its key is in `.env`. Pictures and sounds are limited to licences that allow changes and commercial use. **Meme templates are different: they are popular pictures whose owners have not given permission.** They are marked as not cleared, `check_edit` repeats it, and you decide. Search words leave this computer, so the AI is told never to put private details in them.
+
+## Jokes
+
+`add_gag` plays 26 classic jokes with picture, timing and sound in one undoable step: freeze frame, dramatic zoom, replay, rewind, "a few moments later", crickets, sunglasses, emoji burst, achievement and more. `suggest_gags` finds openings in the script, and `bleep_words` censors speech and captions.
+
+GIF, moving WebP and SVG files can be imported; they become see-through films or pictures.
 
 ## What the AI can do
 
@@ -100,7 +131,7 @@ To watch the results yourself, open the **AI Access** tab: **AI edits** lists ev
 
 The **Studio** tab is a timeline editor for the same projects. You and an AI see one timeline, one history and the same rules, and an AI's edits appear while you watch.
 
-- Left: footage, script, things to create (styles, music, sounds, graphics, Shorts, thumbnails, shapes, voice-over), history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
+- Left: footage, script, things to create (styles, music, sounds, graphics, online search, jokes, titles, backgrounds, Shorts, thumbnails, shapes, voice-over), history. Centre: player and source monitor. Right: settings for the selection, scopes, checks.
 - Keys: `Space` play, `J K L`, arrows step, `S` split, `Q` / `W` trim to the playhead, `V R Y U` select, roll, slip, slide, `Delete` ripple, `Shift+Delete` leave a gap, `M` marker, `T` title, `N` snap, `I` / `O` in the source monitor, `+ - \` zoom, `Ctrl+Z`.
 - **Lock** on a track also stops AIs: only you can open a lock you made.
 
@@ -114,7 +145,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 
 - The edit lives in `projects/<id>/agent_edit/`, one file per revision. It is separate from the dashboard's approved timeline, which an AI can copy (`import_dashboard_timeline`) but never change.
 - Footage locked in the dashboard stays locked here.
-- Rendering caches each clip in `cache/agent_segments/` (10 GB cap), so a small change re-renders only what it touched.
+- Rendering caches each clip in `cache/agent_segments/` (10 GB cap), so a small change re-renders only what it touched. Clips are prepared side by side, and previews are put together from stretches of about 8 seconds that are kept too. Exports are always made in one pass.
 - Exports go to `output/<project>/`. Original media is only ever read.
 
 ## Limits
@@ -130,7 +161,9 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 - `make_music` is simple electronic music built from rules, not a recording or an AI composition.
 - `make_graphic` draws Latin, Greek and Cyrillic letters only. For Tamil and other scripts use titles (`add_text`).
 - `track_object` matches appearance. It reports where it lost the object; before relying on it to hide a person, watch the whole range.
-- Stock search returns media whose licence still has to be checked by a person.
+- Coded animations need Chrome or Edge. A title takes a few seconds and a full-screen ten-second animation about a minute, and a shader on a long clip slows its export.
+- Online libraries sometimes refuse or time out; `find_media` says which. Licences are as the libraries state them, so check anything important. Pexels can be searched but not downloaded from.
+- `suggest_gags` matches words and pauses. It does not understand humour; the connected AI has to.
 
 ## Tests
 
@@ -143,6 +176,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_finish.py
 .venv\Scripts\python.exe scripts\agent_studio\test_fx.py
 .venv\Scripts\python.exe scripts\agent_studio\test_make.py
+.venv\Scripts\python.exe scripts\agent_studio\test_code.py
 ```
 
 They generate their own media, so they run on a clean clone.

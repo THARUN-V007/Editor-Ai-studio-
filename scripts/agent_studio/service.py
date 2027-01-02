@@ -6,6 +6,7 @@ import io
 import json
 import re
 import shutil
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,8 +34,14 @@ beat_montage, make_version, apply_style, make_shorts. They all produce ordinary 
 You cannot watch video directly, so look and listen with the tools, and check your own work.
 
 MAKE WHAT IS MISSING. You are not limited to the footage: make_music composes to the exact length and returns its beats,
-make_sound gives 26 effects, make_graphic draws charts, counters, chats, typed code, lower thirds and confetti,
-add_shape draws, make_voiceover speaks. Everything they make is free of licences. Graphics must show true facts only.
+make_sound gives 38 effects, make_graphic draws charts, counters, chats, typed code, lower thirds and confetti,
+add_shape draws, make_voiceover speaks, make_title sets designed lettering, make_background paints gradients and moving worlds.
+Everything they make is free of licences.
+WHEN NO TOOL FITS, WRITE CODE. make_animation films any HTML, CSS, SVG, canvas or WebGL you write; code_effect runs your GLSL over footage.
+Try with test=true, look at the frames, fix, repeat, and keep good ones with save_template.
+FIND IT YOURSELF. find_media searches meme templates, pictures, sounds and clips; grab_media and make_meme fetch and place them. Do not ask
+the human to fetch things. Do tell them about anything whose rights are unclear, and give them get_credits before publishing.
+BE FUNNY WITH CARE. suggest_gags finds openings, add_gag plays 26 classic jokes with timing and sound, bleep_words censors. One good joke beats five. Graphics must show true facts only.
 BE CREATIVE ON PURPOSE. Ask what each scene should make the viewer feel, then choose one idea and carry it through:
 a colour, a rhythm, a repeated move. apply_style is a good base to refine, not the finished look. Ideas that work:
 - Cold open: the strongest line first, a hard cut to silence, then the title on the music's first main section.
@@ -459,9 +466,32 @@ class Studio:
             rev = self._commit(project_id, D.new_document(width, height, fps), "Created project", access.name)
         return {"project_id": project_id, "revision": rev}
 
+    def _drawn(self, pid: str, path: Path) -> Path:
+        """The film or picture made from a GIF, SVG or moving WebP; the original stays as it is."""
+        from assets.registry import compute_file_sha256
+
+        stem = f"{re.sub(r'[^a-zA-Z0-9]+', '_', path.stem).strip('_')[:32] or 'drawn'}_{compute_file_sha256(path)[:8]}"
+        folder = self.root / "projects" / pid / "media"
+        for ext in (".mov", ".png"):
+            if (folder / f"{stem}{ext}").is_file():
+                return folder / f"{stem}{ext}"
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".draw_") as tmp:
+            part = Path(tmp) / "x.png"
+            if path.suffix.lower() == ".svg":
+                from . import coded
+
+                coded.draw_svg(path, part)
+            else:
+                M.draw_animation(path, part)
+            made = next(p for p in Path(tmp).iterdir() if p.suffix in (".mov", ".png"))
+            return made.replace(folder / f"{stem}{made.suffix}")
+
     def _register(self, pid: str, path: Path, author: str) -> dict[str, Any]:
         from assets.registry import compute_file_sha256
 
+        if M.needs_drawing(path):
+            path = self._drawn(pid, path)
         info, sha = M.probe(path), compute_file_sha256(path)
         with self._lock(pid):
             _, doc = self.load(pid)
@@ -972,4 +1002,4 @@ class Studio:
         return folder / name if folder and (folder / name).is_file() else None
 
 
-from . import service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)
+from . import service_code, service_find, service_fun, service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)

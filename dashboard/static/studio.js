@@ -237,6 +237,12 @@
         <strong>Animated graphic</strong><div class="stack"><div class="row gap">${list("stGraphic", "Graphic", Object.fromEntries(Object.entries(C.graphics).map(([k, v]) => [k, v.about])), kind)}<button class="btn sm" id="stAddGraphic">Add at playhead</button></div><p class="hint">${esc(g.about)}</p>
           ${g.fields.includes("title") ? `<input id="stGTitle" aria-label="Title" placeholder="Title" value="${esc(kept("stGTitle"))}">` : ""}${g.fields.includes("value") ? `<input id="stGValue" type="number" aria-label="Number" placeholder="Number" value="${esc(kept("stGValue", "100"))}">` : ""}
           ${g.fields.includes("text") ? `<textarea id="stGText" rows="3" aria-label="Text" placeholder="Text">${esc(kept("stGText"))}</textarea>` : ""}${rowsHint ? `<textarea id="stGItems" rows="4" aria-label="Rows" placeholder="${rowsHint}">${esc(kept("stGItems"))}</textarea>` : ""}</div>
+        <strong>Find online</strong><div class="row gap">${list("stWebKind", "What to look for", { meme: "Blank meme templates", image: "Openly licensed pictures", sound: "Openly licensed sounds", video: "Openly licensed clips" }, kept("stWebKind", "meme"))}<input id="stWebQ" type="search" aria-label="Words to search for" placeholder="surprised, hard choice, cat" value="${esc(kept("stWebQ"))}"><button class="btn sm" id="stWebGo">Search</button></div>
+          <input id="stMemeTop" aria-label="Words on top of the meme" placeholder="Words on top (memes)" value="${esc(kept("stMemeTop"))}"><input id="stMemeBottom" aria-label="Words at the bottom of the meme" placeholder="Words at the bottom (memes)" value="${esc(kept("stMemeBottom"))}"><div id="stWebHits" class="stack">${S.web || ""}</div><p class="hint">Your words are sent to Imgflip, Openverse and Wikimedia, and to Pixabay if you added its key.</p>
+        <strong>Joke</strong><div class="row gap">${list("stGag", "Joke", C.gags, kept("stGag", "dramatic_zoom"))}<button class="btn sm" id="stAddGag">Add at playhead</button></div><p class="hint" id="stGagAbout">${esc(C.gags[kept("stGag", "dramatic_zoom")] || "")}</p><input id="stGagText" aria-label="Words for the joke" placeholder="Words for the joke, if it needs any" value="${esc(kept("stGagText"))}">
+        <strong>Designed title</strong><input id="stTitleText" aria-label="Title text" placeholder="Title text" value="${esc(kept("stTitleText"))}"><div class="row gap">${list("stTitleLook", "Title style", C.titles, kept("stTitleLook", "gradient"))}<button class="btn sm" id="stAddTitle">Add at playhead</button></div>
+        <strong>Moving background</strong><div class="row gap">${list("stBack", "Background", C.backgrounds, kept("stBack", "mesh"))}<button class="btn sm" id="stAddBack">Add to end</button></div>
+        <strong>Special effect on this clip</strong><div class="row gap">${list("stCodeFx", "Special effect", C.code_effects, kept("stCodeFx", "dream"))}<button class="btn sm" id="stAddCodeFx">Apply</button></div>
         <strong>To share</strong><div class="row gap"><button class="btn sm ghost" id="stThumb">Thumbnail from this frame</button><button class="btn sm ghost" id="stShorts">Find Shorts</button></div><div id="stIdeas" class="stack"></div>
         <strong>Shapes</strong><div class="st-shapes">${C.shapes.map((k) => `<button class="btn sm ghost" data-shape="${k}">${esc(word(k))}</button>`).join("")}</div>
         <div class="row gap"><label class="hint" for="stInk">Colour</label><input id="stInk" type="color" value="${esc(S.ink || "#ffd84d")}"></div><p class="hint">Placed at the playhead for three seconds.</p>
@@ -289,6 +295,21 @@
         const items = rows.map((x) => { const at = x.lastIndexOf(","); return kind === "chat" ? { label: x.replace(/^\s*>\s*/, ""), me: /^\s*>/.test(x) } : hasValue && at > 0 && x.slice(at + 1).trim() && !isNaN(+x.slice(at + 1)) ? { label: x.slice(0, at).trim(), value: +x.slice(at + 1) } : { label: x.trim() }; });
         return await own("Drawing", "make_graphic", { kind, start: r3(S.t), duration: r3(clamp(S.d.duration - S.t, 1, 4)), ...($("stGTitle") ? { title: $("stGTitle").value } : {}), ...($("stGText") ? { text: $("stGText").value } : {}), ...($("stGValue") && $("stGValue").value !== "" ? { value: +$("stGValue").value } : {}), ...(items.length ? { items } : {}) });
       }
+      if (t.id === "stWebGo") {
+        const query = $("stWebQ").value.trim(); if (!query) return toast("Type what to look for.");
+        busy("Searching"); let r; try { r = await call("find_media", { query, kind: $("stWebKind").value }); } finally { busy(""); }
+        S.web = (r.image_base64 ? `<img src="data:image/jpeg;base64,${r.image_base64}" alt="Pictures found, labelled with their ids" style="width:100%">` : "") + (r.results.map((q) => `<button class="st-rev" data-web="${esc(q.result_id)}" data-webkind="${esc(q.kind)}">${esc(q.title || "Untitled")}<small>${esc(q.result_id)}. ${q.licence ? esc(q.licence) + (q.must_credit ? ", must be credited" : "") : "Rights not cleared"}. Click to add at the playhead.</small></button>`).join("") || `<p class="hint">${esc(r.hint)}</p>`) + r.notes.map((n) => `<p class="hint">${esc(n)}</p>`).join("");
+        $("stWebHits").innerHTML = S.web; return;
+      }
+      const web = t.closest("[data-web]");
+      if (web) {
+        const top = $("stMemeTop").value.trim(), bottom = $("stMemeBottom").value.trim(), meme = web.dataset.webkind === "meme" && (top || bottom), at = { result_id: web.dataset.web, start: r3(S.t) };
+        return await own("Fetching", meme ? "make_meme" : "grab_media", meme ? { ...at, top, bottom } : { ...at, place: "overlay" }, (r) => r.must_credit ? `Added. Credit: ${r.must_credit}` : r.tell_the_human ? `Added. ${r.tell_the_human}` : "Added.");
+      }
+      if (t.id === "stAddGag") { const text = $("stGagText").value.trim(); return await own("Setting the joke", "add_gag", { gag: $("stGag").value, time: r3(S.t), ...(text ? { text } : {}) }); }
+      if (t.id === "stAddTitle") { const text = $("stTitleText").value.trim(); if (!text) return toast("Type the title first."); return await own("Drawing the title", "make_title", { text, style: $("stTitleLook").value, start: r3(S.t), duration: r3(clamp(S.d.duration - S.t, 1, 4)) }); }
+      if (t.id === "stAddBack") return await own("Painting", "make_background", { kind: $("stBack").value, duration: 5 });
+      if (t.id === "stAddCodeFx") return await own("Applying", "code_effect", { preset: $("stCodeFx").value, time: r3(Math.min(S.t, S.d.duration - 0.05)), amount: 0.8 });
       if (t.id === "stThumb") { busy("Making the thumbnail"); let r; try { r = await call("make_thumbnail", { project_id: S.pid, time: r3(Math.min(S.t, S.d.duration - 0.05)) }); } finally { busy(""); } toast(`Saved ${r.file}`, 6000); return refresh(true); }
       if (t.id === "stShorts") {
         const r = await call("make_shorts", { project_id: S.pid });

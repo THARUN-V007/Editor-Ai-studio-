@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import math
+import re
 from typing import Any
 
 from . import document as D
@@ -19,7 +21,11 @@ SPECS: dict[str, dict[str, Any]] = {
                       "x,y centre it; size and amount 0-1; angle in degrees. Names: " + "; ".join(f"{k}: {v[0]}" for k, v in EFFECTS.items()) + ".",
                "params": {"target_id": (STR, REQ), "name": (STR, REQ, tuple(EFFECTS)), "amount": (NUM, 0.5, 0.01, 1), "start": (NUM, None, 0, 86400), "end": (NUM, None, 0, 86400),
                           "x": (NUM, None, 0, 1), "y": (NUM, None, 0, 1), "size": (NUM, None, 0.05, 2), "angle": (NUM, None, -360, 360), "color": (COLOR, None), "color2": (COLOR, None)}},
-    "remove_fx": {"doc": "Remove one effect by name, or every add_fx effect when name is omitted.", "params": {"target_id": (STR, REQ), "name": (STR, None, tuple(EFFECTS))}},
+    "remove_fx": {"doc": "Remove one effect by name, or every add_fx effect when name is omitted.", "params": {"target_id": (STR, REQ), "name": (STR, None, (*tuple(EFFECTS), "code"))}},
+    "add_code_fx": {"doc": "Run your own GLSL over a clip (or all). Use the code_effect tool instead: it tries the code first and shows you the result.",
+                    "params": {"target_id": (STR, REQ), "code": (STR, REQ), "amount": (NUM, 0.5, 0, 1), "colors": (LIST, None), "start": (NUM, None, 0, 86400), "end": (NUM, None, 0, 86400)}},
+    "copy_range": {"doc": "Copy part of the main track, with all its blurs, colours and effects, and insert the copy `times` times at `at` (the end of the range if omitted). For replays, stutters, loops and rewinds: speed multiplies, reverse turns it round.",
+                   "params": {"start": (NUM, REQ, 0, 86400), "end": (NUM, REQ, 0, 86400), "at": (NUM, None, 0, 86400), "times": (NUM, 1, 1, 24), "speed": (NUM, 1, 0.1, 16), "reverse": (BOOL, False), "muted": (BOOL, False)}},
     "animate_item": {"doc": "Ready-made movement for an overlay or title, written as keyframes you can refine with set_keyframes. enter/leave: how it comes and goes; loop: what it does in between. amount 0-1 is how strong the loop is.",
                      "params": {"item_id": (STR, REQ), "enter": (STR, "none", ENTER), "leave": (STR, "none", ENTER), "loop": (STR, "none", LOOPS), "seconds": (NUM, 0.5, 0.1, 5), "amount": (NUM, 0.5, 0.05, 1)}},
     "set_overlay_shape": {"doc": "Crop an overlay (share cut off each side, 0-0.9) or pin its corners: corners [[x,y]*4] top-left, top-right, bottom-right, bottom-left, 0-1 inside its own box, e.g. to fit a phone or billboard. [] unpins.",
@@ -32,7 +38,7 @@ SPECS: dict[str, dict[str, Any]] = {
                    "params": {"track": (STR, REQ, ("overlays", "audio", "texts", "captions", "markers")), "start": (NUM, REQ, 0, 86400), "delta": (NUM, REQ, -86400, 86400)}},
     "show_track": {"doc": "Hide or show a whole track in previews and exports without deleting anything.", "params": {"track": (STR, REQ, HIDEABLE), "visible": (BOOL, REQ)}},
 }
-MOVES_FOOTAGE = {"rate_stretch", "close_gaps"}
+MOVES_FOOTAGE = {"rate_stretch", "close_gaps", "copy_range"}
 
 
 def _holders(doc: dict[str, Any], target: str) -> list[dict[str, Any]]:
@@ -52,6 +58,58 @@ def add_fx(doc, p, ctx):
         if len(stack) >= 8:
             raise EditError("add_fx: at most 8 effects each.")
         stack.append({k: v for k, v in p.items() if k != "target_id" and v is not None})
+
+
+def add_code_fx(doc, p, ctx):
+    if len(p["code"]) > 30000 or "effect" not in p["code"]:
+        raise EditError("add_code_fx: code must define vec4 effect(vec2 uv), in at most 30000 characters.")
+    if p["colors"] and (len(p["colors"]) > 3 or any(not isinstance(q, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", q) for q in p["colors"])):
+        raise EditError("add_code_fx: colors are up to three #RRGGBB.")
+    if p["start"] is not None and p["end"] is not None and p["end"] <= p["start"]:
+        raise EditError("add_code_fx: end must be after start.")
+    for c in D._targets(doc, p["target_id"]):
+        stack = c.setdefault("fx", [])
+        if sum(f["name"] == "code" for f in stack) >= 3:
+            raise EditError("add_code_fx: at most 3 pieces of code on one clip.")
+        stack.append({"name": "code", **{k: v for k, v in p.items() if k != "target_id" and v is not None}})
+
+
+def copy_range(doc, p, ctx):
+    total, fps = D.duration(doc), float(D.fps_fraction(doc["output"]["fps"]))
+    a, b = p["start"], min(p["end"], total)
+    if b - a < 1 / fps:
+        raise EditError("copy_range: end must be after start, inside the video.")
+    times = int(p["times"])
+    if (b - a) * times / p["speed"] > 600:
+        raise EditError("copy_range: at most 10 minutes of copies.")
+    source = {**doc, "clips": copy.deepcopy(doc["clips"])}  # cut in a copy, so the original keeps its clips whole
+    i = D._split_at(source, a)
+    j = D._split_at(source, b) if b < total - 0.5 / fps else len(source["clips"])
+    made = []
+    for _ in range(times):
+        part = copy.deepcopy(source["clips"][i:j])
+        for c in reversed(part) if p["reverse"] else part:
+            c["id"] = c["origin"] = D._id("clip")
+            c["transition"], c["audio_lead"], c["audio_lag"] = None, 0, 0
+            if c["kind"] == "media":
+                if p["reverse"]:
+                    D._apply_clip_props(c, {"reverse": not c["reverse"]})
+                if p["speed"] != 1:
+                    speed = c["speed"] * p["speed"]
+                    if not 0.1 <= speed <= 16:
+                        raise EditError(f"copy_range: that makes a clip run at {speed:.2f}x; possible is 0.1x to 16x.")
+                    D._apply_clip_props(c, {"speed": D._r(speed)})
+            elif p["speed"] != 1:
+                c["out"] = D._r(c["in"] + (c["out"] - c["in"]) / p["speed"])
+            if p["muted"]:
+                c["muted"] = True
+            made.append(c)
+    k = D._split_at(doc, min(total, b if p["at"] is None else p["at"]))
+    if k < len(doc["clips"]) and k and doc["clips"][k].get("transition"):
+        doc["clips"][k]["transition"] = None
+    doc["clips"][k:k] = made
+    D.layout(doc)
+    return {"clip_ids": [c["id"] for c in made]}
 
 
 def remove_fx(doc, p, ctx):

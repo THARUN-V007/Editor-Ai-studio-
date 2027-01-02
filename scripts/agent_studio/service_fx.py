@@ -184,7 +184,7 @@ def export_bundle(self, access, project_id, wait_seconds=45):
     return self._job(project_id, "bundle", f"Bundle {rev}", rev, work, wait_seconds)
 
 
-FREE_TEXT = {"text", "label", "reason", "note", "licence", "source", "bin", "path"}
+FREE_TEXT = {"code", "text", "label", "reason", "note", "licence", "source", "bin", "path"}
 
 
 def check_untrusted(value: Any, key: str = "", depth: int = 0) -> None:
@@ -296,10 +296,12 @@ def catalog(self: Studio) -> dict[str, Any]:
     from .ops_pro import BLENDS
     from .graphics import FIELDS, GRAPHICS
     from .service_make import STYLES
+    from .looks import BACKGROUNDS, CLIP_SHADERS, TITLES
+    from .service_fun import GAGS
     from .synth import MOODS, SOUNDS
 
     return {"sounds": {k: v[0] for k, v in SOUNDS.items()}, "moods": {k: v["about"] for k, v in MOODS.items()}, "styles": {k: v["about"] for k, v in STYLES.items()},
-            "graphics": {k: {"about": v, "fields": FIELDS.get(k, ())} for k, v in GRAPHICS.items()}, "caption_looks": list(D.CAPTION_PRESETS),
+            "graphics": {k: {"about": v, "fields": FIELDS.get(k, ())} for k, v in GRAPHICS.items()}, "gags": {k: v["about"] for k, v in GAGS.items()}, "titles": {k: v[0] for k, v in TITLES.items()}, "backgrounds": {k: v[0] for k, v in BACKGROUNDS.items()}, "code_effects": {k: v[0] for k, v in CLIP_SHADERS.items()}, "caption_looks": list(D.CAPTION_PRESETS),
             "fx": {k: v[0] for k, v in EFFECTS.items()}, "enter": ENTER, "loops": LOOPS, "blends": BLENDS, "transitions": D.TRANSITIONS, "animations": D.ANIMATIONS, "shapes": SHAPES}
 
 

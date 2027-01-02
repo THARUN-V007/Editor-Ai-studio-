@@ -109,7 +109,7 @@ def import_asset_from_url(
         return {"ok": False, "link_kind": "blocked", "error": reason}
 
     opener = urllib.request.build_opener(_SafeRedirectHandler())
-    req = urllib.request.Request(url.strip(), headers={"User-Agent": "TharunAIStudio/5B.3 (editorial asset importer)"})
+    req = urllib.request.Request(url.strip(), headers={"User-Agent": "ai-video-editor/1.0 (media importer)"})
     try:
         with opener.open(req, timeout=timeout_s) as resp:
             final_url = resp.geturl()

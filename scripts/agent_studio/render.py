@@ -14,9 +14,11 @@ import hashlib
 import json
 import math
 import re
+import os
 import shutil
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Callable
@@ -31,6 +33,8 @@ SR = 48000
 AFMT = f"aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo"
 LIMIT = f"volume={{gain}}dB,aresample={SR * 4},alimiter=limit=0.84:attack=5:release=60:level=0,aresample={SR}"
 SEGMENT_CACHE_LIMIT = 10 * 1024**3
+LANES = max(1, min(3, (os.cpu_count() or 2) // 2))  # FFmpeg already uses several cores for each clip
+PIECE = 8.0  # shortest stretch of a preview that is kept and reused on its own
 Progress = Callable[[str, float | None], None]
 
 
@@ -397,7 +401,18 @@ class Renderer:
             self.run([*inputs, "-/filter_complex", "graph.txt", "-map", "[v]", "-map", "[a]", "-c:v", "libx264", *self.prof["segment"],
                       "-bf", "0", "-g", "30", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                       "-color_range", "tv", "-c:a", "pcm_s16le", "seg.mkv"], work)
-            (work / "seg.mkv").replace(out)
+            ready = work / "seg.mkv"
+            for k, fx in enumerate(f for f in c.get("fx") or [] if f["name"] == "code"):
+                # After everything else, so code can never uncover what was blurred or hidden.
+                from . import coded
+
+                a, b = fx.get("start") or 0.0, min(dur, fx["end"] if fx.get("end") is not None else dur)
+                if b <= a:
+                    continue
+                coded.shade_film(fx["code"], ready, work / f"code{k}.mkv", W, H, float(self.fps), row["frames"], {"amount": fx["amount"], "colors": fx.get("colors") or []}, a, b,
+                                 ["-c:v", "libx264", *self.prof["segment"], "-bf", "0", "-g", "30"], cancel=self.cancel)
+                ready = work / f"code{k}.mkv"
+            ready.replace(out)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return out
@@ -415,10 +430,31 @@ class Renderer:
             pts = [pts[int(k * step)] for k in range(60)] + [pts[-1]]
         return _ease_expr(pts, "x", "t"), _ease_expr(pts, "y", "t")
 
+    def _lanes(self, tasks: dict[Any, Callable[[], Path]], text: str, a: float, b: float) -> dict[Any, Path]:
+        """Run tasks a few at a time; the first failure stops the rest."""
+        done: dict[Any, Path] = {}
+        self.progress(f"{text} 1 of {len(tasks)}", a)
+        with ThreadPoolExecutor(LANES) as pool:
+            jobs = {pool.submit(fn): key for key, fn in tasks.items()}
+            try:
+                for job in as_completed(jobs):
+                    done[jobs[job]] = job.result()
+                    self.progress(f"{text} {min(len(tasks), len(done) + 1)} of {len(tasks)}", a + (b - a) * len(done) / len(tasks))
+            except BaseException:
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
+        return done
+
+    def segments(self, a: float, b: float) -> list[Path]:
+        """Every clip, prepared side by side. Equal clips are made once."""
+        keys = [self.segment_key(row) for row in self.rows]
+        done = self._lanes({k: (lambda row=row: self.segment(row)) for k, row in zip(keys, self.rows)}, "Preparing clip", a, b)
+        return [done[k] for k in keys]
+
     def prune_cache(self) -> None:
         """Keep the segment cache under its cap, oldest first, sparing segments this render needs."""
         needed = {f"{self.segment_key(r)}.mkv" for r in self.rows}
-        files = sorted((f for f in self.cache.glob("*.mkv")), key=lambda f: f.stat().st_mtime)
+        files = sorted((f for f in self.cache.iterdir() if f.suffix in (".mkv", ".mp4")), key=lambda f: f.stat().st_mtime)
         size = sum(f.stat().st_size for f in files)
         for f in files:
             if size <= SEGMENT_CACHE_LIMIT:
@@ -430,10 +466,7 @@ class Renderer:
     # ---- stage 2 and 3: assemble
     def render(self, out: Path) -> dict[str, Any]:
         self.prune_cache()
-        segs = []
-        for i, row in enumerate(self.rows):
-            self.progress(f"Rendering clip {i + 1} of {len(self.rows)}", 60 * i / len(self.rows))
-            segs.append(self.segment(row))
+        segs = self.segments(0, 60)
         work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
         work.mkdir()
         try:
@@ -441,7 +474,11 @@ class Renderer:
             self.progress("Mixing sound", 62)
             loudness = self.mix_audio(work, groups, base_inputs)
             self.progress("Compositing", 68)
-            self.composite(work, groups, base_inputs, loudness["gain_db"])
+            pieces = self._pieces() if "ext" not in self.prof else []
+            if len(pieces) > 1:
+                self._composite_pieces(work, segs, pieces, loudness["gain_db"])
+            else:
+                self.composite(work, groups, base_inputs, loudness["gain_db"])
             result = work / f"out.{self.prof.get('ext', 'mp4')}"
             info = probe(result)
             if abs(info["duration"] - self.total) > 0.15 or (info["width"], info["height"]) != (self.W, self.H) or not info["has_audio"]:
@@ -451,6 +488,61 @@ class Renderer:
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return {"duration": round(self.total, 3), "width": self.W, "height": self.H, "size_mb": round(out.stat().st_size / 1e6, 2), **self.stats}
+
+    # ---- previews are put together from stretches, so a small edit redoes only the stretch it touches
+    def _pieces(self) -> list[tuple[int, int]]:
+        """Row ranges that start at a hard cut which no overlay, title or caption spans."""
+        held = [(i["start"], i["start"] + i["duration"]) for i in self.doc["overlays"]] + [(i["start"], i["end"]) for i in [*self.doc["texts"], *self.doc["captions"]]]
+        out, first, half = [], 0, 0.5 / float(self.fps)
+        for i, row in enumerate(self.rows):
+            t = float(row["start_frame"] / self.fps)
+            if i and not row["overlap"] and t - float(self.rows[first]["start_frame"] / self.fps) >= PIECE and self.total - t >= PIECE / 2 and not any(a < t - half and b > t + half for a, b in held):
+                out.append((first, i))
+                first = i
+        return [*out, (first, len(self.rows))]
+
+    def _piece(self, a: int, b: int, segs: list[Path]) -> Path:
+        begin = float(self.rows[a]["start_frame"] / self.fps)
+        end = float(self.rows[b]["start_frame"] / self.fps) if b < len(self.rows) else self.total
+        half = 0.5 / float(self.fps)
+
+        def near(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            out = []
+            for it in items:
+                if it["start"] < end - half and (it["end"] if "duration" not in it else it["start"] + it["duration"]) > begin + half:
+                    it = {**it, "start": max(0.0, round(it["start"] - begin, 6)), **({"end": round(it["end"] - begin, 6)} if it.get("end") is not None else {})}
+                    if it.get("words"):
+                        it["words"] = [{**w, "start": round(w["start"] - begin, 6), "end": round(w["end"] - begin, 6)} for w in it["words"]]
+                    out.append(it)
+            return out
+        part = {**self.doc, "clips": [r["clip"] for r in self.rows[a:b]], "audio": [], "hidden": [], "overlays": near(self.doc["overlays"]), "texts": near(self.doc["texts"]), "captions": near(self.doc["captions"])}
+        names = lambda items: [{k: v for k, v in i.items() if k not in ("id", "origin", "styled")} for i in items]  # noqa: E731
+        shas = [self.doc["media"][m]["sha256"] for o in part["overlays"] for m in (o["media_id"], (o.get("color") or {}).get("lut_media_id")) if m]
+        key = _digest([RENDERER_VERSION, "piece", [s.name for s in segs[a:b]], [r["clip"].get("transition") for r in self.rows[a:b]], *(names(part[k]) for k in ("overlays", "texts", "captions")),
+                       self.doc["caption_style"], self.doc["output"], shas, self.prof])
+        out = self.cache / f"{key}.mp4"
+        if out.is_file():
+            out.touch()
+            return out
+        one = Renderer(part, resolve=self.resolve, cache_dir=self.cache, prof=self.prof, cancel=self.cancel, proxy=self.proxy)
+        work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
+        work.mkdir()
+        try:
+            one.composite(work, *one._join(segs[a:b], work), None)
+            (work / "out.mp4").replace(out)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return out
+
+    def _composite_pieces(self, work: Path, segs: list[Path], pieces: list[tuple[int, int]], gain_db: float) -> None:
+        done = self._lanes({p: (lambda p=p: self._piece(*p, segs)) for p in pieces}, "Compositing part", 68, 96)
+        lines = ["ffconcat version 1.0"]
+        for a, b in pieces:
+            frames = (self.rows[b]["start_frame"] if b < len(self.rows) else self.frames) - self.rows[a]["start_frame"]
+            lines += [f"file '{done[a, b].resolve().as_posix()}'", f"duration {float(frames / self.fps):.9f}"]
+        (work / "pieces.ffconcat").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.run(["-f", "concat", "-safe", "0", "-i", "pieces.ffconcat", "-i", "mix.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", LIMIT.format(gain=n(gain_db)),
+                  "-c:a", "aac", "-b:a", "256k", "-ar", str(SR), "-movflags", "+faststart", "out.mp4"], work)
 
     def _join(self, segs: list[Path], work: Path) -> tuple[list[list[int]], list[str]]:
         # Clips joined by hard cuts are read as one input, so hundreds of cuts stay cheap.
@@ -473,7 +565,7 @@ class Renderer:
     def stems(self, folder: Path) -> list[Path]:
         """Speech, music and effects as separate, equally long 24-bit files that add up to the mix."""
         self.prune_cache()
-        segs = [self.segment(row) for row in self.rows]
+        segs = self.segments(0, 40)
         work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
         work.mkdir()
         try:
@@ -495,10 +587,7 @@ class Renderer:
         work = self.cache / f"work_{uuid.uuid4().hex[:8]}"
         work.mkdir()
         try:
-            segs = []
-            for i, row in enumerate(self.rows):
-                self.progress(f"Preparing clip {i + 1} of {len(self.rows)}", 70 * i / len(self.rows))
-                segs.append(self.segment(row))
+            segs = self.segments(0, 70)
             gain = self.mix_audio(work, *self._join(segs, work))["gain_db"]
             self.run(["-i", "mix.wav", "-af", LIMIT.format(gain=n(gain)), *codec, str(out)], work)
         finally:
@@ -621,7 +710,8 @@ class Renderer:
         gain = 0.0 if silent else max(-30.0, min(30.0, self.doc["master"]["target_lufs"] - loud["integrated_lufs"]))
         return {**loud, "gain_db": gain}
 
-    def composite(self, work: Path, groups: list[list[int]], base_inputs: list[str], gain_db: float) -> None:
+    def composite(self, work: Path, groups: list[list[int]], base_inputs: list[str], gain_db: float | None) -> None:
+        """gain_db None: the picture only."""
         R = f"{self.fps.numerator}/{self.fps.denominator}"
         inputs, graph = list(base_inputs), []
         for g in range(len(groups)):
@@ -725,11 +815,11 @@ class Renderer:
             (work / "titles.ass").write_text(build_ass(self.doc), encoding="utf-8")
             last = "ass=titles.ass," + last
         graph.append(f"[{label}]{last}[v]")
-        # Limit at 4x sample rate so peaks between samples also stay under -1 dBTP.
-        graph.append(f"[{index}:a]{LIMIT.format(gain=n(gain_db))}[a]")
-        inputs += ["-i", "mix.wav"]
+        if gain_db is not None:  # limit at 4x sample rate so peaks between samples also stay under -1 dBTP
+            graph.append(f"[{index}:a]{LIMIT.format(gain=n(gain_db))}[a]")
+            inputs += ["-i", "mix.wav"]
         (work / "video.txt").write_text(";\n".join(graph), encoding="utf-8")
-        tail = ["-map", "[v]", "-map", "[a]"]
+        tail = ["-map", "[v]", "-map", "[a]"] if gain_db is not None else ["-map", "[v]", "-bf", "0"]
         mux = ["-pix_fmt", self.prof.get("pix_fmt", "yuv420p"), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                "-r", R, *self.prof.get("audio", ["-c:a", "aac", "-b:a", "256k"]), "-ar", str(SR), "-movflags", "+faststart", f"out.{self.prof.get('ext', 'mp4')}"]
         tick = lambda t: self.progress("Compositing", 68 + 31 * min(1.0, t / self.total))  # noqa: E731

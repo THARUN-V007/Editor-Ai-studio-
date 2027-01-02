@@ -122,6 +122,77 @@ def _steady(d, centre, width, wobble=0.25, seed=2):
 
 
 # name: (what it is, usual seconds, maker, reverb share)
+def _buzz(f: np.ndarray | float, d: float, bright: float = 12) -> np.ndarray:
+    """A brassy or reedy tone: many harmonics that follow f."""
+    phase = 2 * np.pi * np.cumsum(np.broadcast_to(f, len(_t(d)))) / SR
+    return sum(np.sin(phase * h) * np.exp(-h / bright * 2.2) for h in range(1, 15))
+
+
+def _gate(d: float, rise: float = 0.01, fall: float = 0.04) -> np.ndarray:
+    t = _t(d)
+    return np.clip(np.minimum(t / rise, (d - t) / fall), 0, 1)
+
+
+def _crickets(d):
+    t = _t(d)
+    chirp = (np.sin(2 * np.pi * 27 * t) > 0) * ((t % 1.1) < 0.42) * np.sin(np.pi * np.clip((t % 1.1) / 0.42, 0, 1))
+    return np.sin(2 * np.pi * 4300 * t) * chirp + 0.35 * np.sin(2 * np.pi * 3650 * t) * (np.sin(2 * np.pi * 21 * t) > 0) * ((t % 1.7) < 0.5)
+
+
+def _scratch(d):
+    out = np.zeros(len(_t(d)))
+    for at, f0, f1, size in ((0, 500, 4200, 0.16), (0.17, 3600, 350, 0.3), (0.48, 900, 160, 0.3)):
+        if at < d:
+            _put(out, _band(size, lambda q, a=f0, b=f1: a * (b / a) ** q, 0.35) * _gate(size) + 0.3 * _sweep(f0 * 0.6, f1 * 0.6, size) * _gate(size), at)
+    return out
+
+
+def _airhorn(d):
+    out = np.zeros(len(_t(d)))
+    for at, size in ((0, 0.16), (0.2, 0.16), (0.4, d - 0.4)):
+        if size > 0.05:
+            drop = 1 - 0.06 * np.clip((_t(size) - size + 0.25) / 0.25, 0, 1)
+            _put(out, np.tanh(1.4 * (_buzz(466 * drop, size, 16) + _buzz(588 * drop, size, 16))) * _gate(size, 0.012, 0.05), at)
+    return out
+
+
+def _trombone(d):
+    out, each = np.zeros(len(_t(d))), d / 5.5
+    for k, note in enumerate((58, 57, 56, 55)):
+        size = each * (2.5 if k == 3 else 0.92)
+        t = _t(size)
+        f = 440 * 2 ** ((note - 69) / 12) * (1 + (0.022 if k == 3 else 0.006) * np.sin(2 * np.pi * 5.6 * t) * np.clip(t / 0.25, 0, 1)) * (1 - 0.04 * (t / size) ** 3)
+        _put(out, _buzz(f, size, 7) * _gate(size, 0.04, 0.1), k * each)
+    return out
+
+
+def _rimshot(d):
+    out = np.zeros(len(_t(d)))
+    for at, f in ((0, 190), (0.16, 150)):
+        _put(out, _sweep(f * 1.4, f, 0.16, 0.4) * _decay(0.16, 0.03) + 0.4 * _band(0.16, lambda q: 2500 + 0 * q, 1) * _decay(0.16, 0.015), at)
+    if d > 0.5:
+        _put(out, _band(d - 0.45, lambda q: 7500 + 0 * q, 0.7, 4) * _decay(d - 0.45, 0.16), 0.45, 0.8)
+    return out
+
+
+def _applause(d):
+    rng, out = np.random.default_rng(8), np.zeros(len(_t(d)))
+    claps = [_band(0.045, lambda q, f=f: f + 0 * q, 0.9, int(f)) * _decay(0.045, 0.006) for f in (900, 1150, 1400, 1750, 2100, 1250)]
+    for at in rng.uniform(0, d, int(110 * d)):
+        _put(out, claps[rng.integers(6)], at, rng.uniform(0.2, 1))
+    return out * np.minimum(1, np.minimum(_t(d) / 0.5, (d - _t(d)) / min(1.2, d / 2)))
+
+
+def _dun(d):
+    out = np.zeros(len(_t(d)))
+    for at, root, size in ((0, 51, 0.32), (0.36, 49, 0.32), (0.72, 45, d - 0.72)):
+        if size > 0.05:
+            for step in (0, 6, 12, 15):
+                f = 440 * 2 ** ((root + step - 69) / 12)
+                _put(out, _buzz(f * (1 + 0.004 * np.sin(2 * np.pi * 5 * _t(size))), size, 9) * _decay(size, size * 0.45) * _gate(size, 0.008), at)
+    return out
+
+
 SOUNDS: dict[str, tuple[str, float, Callable[[float], np.ndarray], float]] = {
     "whoosh": ("something flies past; for transitions", 0.6, _whoosh, 0.15),
     "swish": ("short light whoosh; for titles sliding in", 0.28, lambda d: _whoosh(d, 1500, 9000), 0.05),
@@ -149,6 +220,18 @@ SOUNDS: dict[str, tuple[str, float, Callable[[float], np.ndarray], float]] = {
     "wind": ("slow wind", 10.0, lambda d: _steady(d, 420, 0.55, 0.45), 0.2),
     "waves": ("sea rolling in", 12.0, lambda d: _steady(d, 1100, 1.6, 0) * (0.25 + 0.75 * np.sin(np.pi * _t(d) / 6) ** 4), 0.1),
     "vinyl": ("record crackle under nostalgic pictures", 8.0, lambda d: 0.5 * _clicks(d, 14, 3600) + 0.12 * _steady(d, 2500, 1.5, 0), 0),
+    "crickets": ("nobody laughed; for an awkward silence", 3.0, _crickets, 0.1),
+    "record_scratch": ("needle ripped off a record; everything stops", 0.8, _scratch, 0.03),
+    "airhorn": ("three blasts; for hype", 1.5, _airhorn, 0.15),
+    "boing": ("rubber spring; for something silly", 0.8, lambda d: np.sin(2 * np.pi * np.cumsum(170 + 190 * _t(d) / d + 75 * np.exp(-3 * _t(d)) * np.sin(2 * np.pi * 17 * _t(d))) / SR) * _decay(d, d * 0.28), 0.03),
+    "sad_trombone": ("wah wah wah waaah; for a failure", 3.0, _trombone, 0.12),
+    "rimshot": ("ba-dum tss; after a bad joke", 1.3, _rimshot, 0.1),
+    "bleep": ("censor tone", 0.5, lambda d: np.sin(2 * np.pi * 1000 * _t(d)), 0),
+    "applause": ("a crowd clapping", 3.5, _applause, 0.2),
+    "slide_whistle": ("something falling, cartoon style", 1.0, lambda d: _sweep(1900, 380, d) * (1 + 0.15 * np.sin(2 * np.pi * 7 * _t(d))) * _gate(d, 0.03, 0.08), 0.05),
+    "quack": ("a duck", 0.3, lambda d: _band(d, lambda q: 1150 - 300 * q, 0.5) * 0.25 + _buzz(310 - 90 * _t(d) / d, d, 22) * _gate(d, 0.015, 0.12) * 0.25, 0),
+    "dun_dun_dun": ("dramatic sting; for mock suspense", 2.6, _dun, 0.3),
+    "magic": ("upward shimmer; for a transformation", 1.4, lambda d: _bell(d, [1046.5 * 2 ** (k / 6) for k in range(12)], 0.06), 0.4),
 }
 
 
