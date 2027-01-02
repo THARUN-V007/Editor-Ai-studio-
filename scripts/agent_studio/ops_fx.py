@@ -26,6 +26,8 @@ SPECS: dict[str, dict[str, Any]] = {
                     "params": {"target_id": (STR, REQ), "code": (STR, REQ), "amount": (NUM, 0.5, 0, 1), "colors": (LIST, None), "start": (NUM, None, 0, 86400), "end": (NUM, None, 0, 86400)}},
     "copy_range": {"doc": "Copy part of the main track, with all its blurs, colours and effects, and insert the copy `times` times at `at` (the end of the range if omitted). For replays, stutters, loops and rewinds: speed multiplies, reverse turns it round.",
                    "params": {"start": (NUM, REQ, 0, 86400), "end": (NUM, REQ, 0, 86400), "at": (NUM, None, 0, 86400), "times": (NUM, 1, 1, 24), "speed": (NUM, 1, 0.1, 16), "reverse": (BOOL, False), "muted": (BOOL, False)}},
+    "swap_media": {"doc": "Show other media in place of media_id, everywhere or only on item_id, keeping place, timing, colours and effects. Both must be the same kind and, unless pictures, equally long. edit_media with replace=true does this for you.",
+                   "params": {"media_id": (STR, REQ), "new_media_id": (STR, REQ), "item_id": (STR, None)}},
     "animate_item": {"doc": "Ready-made movement for an overlay or title, written as keyframes you can refine with set_keyframes. enter/leave: how it comes and goes; loop: what it does in between. amount 0-1 is how strong the loop is.",
                      "params": {"item_id": (STR, REQ), "enter": (STR, "none", ENTER), "leave": (STR, "none", ENTER), "loop": (STR, "none", LOOPS), "seconds": (NUM, 0.5, 0.1, 5), "amount": (NUM, 0.5, 0.05, 1)}},
     "set_overlay_shape": {"doc": "Crop an overlay (share cut off each side, 0-0.9) or pin its corners: corners [[x,y]*4] top-left, top-right, bottom-right, bottom-left, 0-1 inside its own box, e.g. to fit a phone or billboard. [] unpins.",
@@ -110,6 +112,24 @@ def copy_range(doc, p, ctx):
     doc["clips"][k:k] = made
     D.layout(doc)
     return {"clip_ids": [c["id"] for c in made]}
+
+
+def swap_media(doc, p, ctx):
+    old, new = D._media(doc, p["media_id"]), D._media(doc, p["new_media_id"])
+    if old["kind"] != new["kind"]:
+        raise EditError(f"swap_media: {p['media_id']} is {old['kind']} but {p['new_media_id']} is {new['kind']}.")
+    if old["kind"] in ("video", "audio") and abs(old["duration"] - new["duration"]) > 0.1:
+        raise EditError(f"swap_media: they last {old['duration']}s and {new['duration']}s, so the cuts would fall elsewhere. Add the new one as its own clip or item.")
+    if any(x["media_id"] == p["media_id"] for x in doc["protected"]):
+        raise EditError("swap_media: a human protected this footage.")
+    items = [i for i in [*doc["clips"], *doc["overlays"], *doc["audio"]] if i.get("media_id") == p["media_id"] and p["item_id"] in (None, i["id"])]
+    if not items:
+        raise EditError("swap_media: it is not on the timeline there.")
+    if old["kind"] != "audio" and abs(old["width"] / old["height"] - new["width"] / new["height"]) > 0.01 and any(i.get("blur_regions") or i.get("track") for i in items):
+        raise EditError("swap_media: something on this clip is hidden or followed by position, and the new shape would uncover it.")
+    for i in items:
+        i["media_id"] = p["new_media_id"]
+    return {"changed": [i["id"] for i in items]}
 
 
 def remove_fx(doc, p, ctx):

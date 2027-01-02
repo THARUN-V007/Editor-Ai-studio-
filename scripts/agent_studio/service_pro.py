@@ -417,7 +417,7 @@ def export_project(self, access, project_id, format, wait_seconds=45):
 # ------------------------------------------------------------ for the Studio screen
 def screen(self: Studio, pid: str) -> dict[str, Any]:
     """Everything the Studio screen draws, in one read."""
-    view = self.get_timeline(None, pid)
+    view = self._view(pid)
     _, doc = self.load(pid)
     state, preview = self._state(pid), self._preview_path(pid, doc)
     for mid, m in view["media"].items():

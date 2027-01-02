@@ -147,9 +147,11 @@ class Api(unittest.TestCase):
         self.assertEqual([p.name for p in (self.root / "projects" / "up" / "media").iterdir()], ["my_logo.png"])
 
     def test_mcp_over_http(self):
-        rpc = lambda method, **params: self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers={"Authorization": f"Bearer {self.full}"}).json()  # noqa: E731
+        rpc = lambda method, _at="/mcp", **params: self.client.post(_at, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers={"Authorization": f"Bearer {self.full}"}).json()  # noqa: E731
         self.assertEqual(rpc("initialize", protocolVersion="2025-06-18")["result"]["protocolVersion"], "2025-06-18")
-        tools = rpc("tools/list")["result"]["tools"]
+        core = {t["name"] for t in rpc("tools/list")["result"]["tools"]}
+        self.assertTrue({"find_tools", "use_tool", "apply_edits"} <= core and len(core) < 30, "a short list unless all are asked for")
+        tools = rpc("tools/list", "/mcp?tools=all")["result"]["tools"]
         # Bringing in bundles and trashing projects are for the human, so an ordinary key must not see them.
         self.assertEqual({t["name"] for t in tools}, {name for name, t in TOOLS.items() if t["scope"] != "admin"})
         mid = self.new("mcp")

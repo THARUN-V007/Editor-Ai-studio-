@@ -20,6 +20,7 @@ import ipaddress
 import mimetypes
 import re
 import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -98,6 +99,7 @@ def import_asset_from_url(
     description: str = "",
     project_id: str | None = None,
     timeout_s: float = 15.0,
+    max_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Validate and download a permitted direct media URL into assets/imported/.
 
@@ -152,8 +154,13 @@ def import_asset_from_url(
             tmp_path = dest_dir / f".tmp_{base_name}"
             total = 0
             try:
+                started = time.monotonic()
                 with tmp_path.open("wb") as fh:
                     while True:
+                        spent = time.monotonic() - started
+                        share = total / int(cl_hdr) if cl_hdr and cl_hdr.isdigit() and int(cl_hdr) else 1.0
+                        if max_seconds and (spent > max_seconds or (spent > 6 and share < 1 and spent > max_seconds * share)):  # it cannot arrive in time
+                            raise ValueError(f"the server was too slow (over {max_seconds:.0f} s)")
                         chunk = resp.read(65536)
                         if not chunk:
                             break

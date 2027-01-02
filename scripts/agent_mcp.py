@@ -28,6 +28,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scopes", default=",".join(DEFAULT_SCOPES), help=f"comma separated: {', '.join(SCOPES)}")
     ap.add_argument("--root", default=str(ROOT), help="studio folder (default: this repository)")
+    ap.add_argument("--tools", choices=("core", "all"), default="core", help="core lists the everyday tools and find_tools for the rest (fewer tokens); all lists every tool")
     args = ap.parse_args()
     scopes = [s.strip() for s in args.scopes.split(",") if s.strip()]
     if not set(scopes) <= set(SCOPES):
@@ -59,7 +60,7 @@ def main() -> None:
                 except ValueError:
                     send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON."}})
                     continue
-                pool.submit(lambda m=msg: send(mcp.handle(studio, access, m)))
+                pool.submit(lambda m=msg: send(mcp.handle(studio, access, m, args.tools == "all")))
     finally:
         job_log.unlink(missing_ok=True)
 

@@ -23,6 +23,7 @@ from .render import Renderer, build_srt, profile, render_key
 PROJECT_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 MEDIA_ROOTS = ("raw", "input", "assets", "output")
 KEEP_PREVIEWS = 8
+TIMELINE_PARTS = ("clips", "overlays", "audio", "texts", "captions", "media", "output", "master", "caption_style", "protected", "markers", "locks", "hidden_tracks")
 FORMATS = {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080)}
 
 GUIDE = """HOW TO EDIT LIKE A GOOD HUMAN EDITOR
@@ -39,7 +40,8 @@ add_shape draws, make_voiceover speaks, make_title sets designed lettering, make
 Everything they make is free of licences.
 WHEN NO TOOL FITS, WRITE CODE. make_animation films any HTML, CSS, SVG, canvas or WebGL you write; code_effect runs your GLSL over footage.
 Try with test=true, look at the frames, fix, repeat, and keep good ones with save_template.
-FIND IT YOURSELF. find_media searches meme templates, pictures, sounds and clips; grab_media and make_meme fetch and place them. Do not ask
+FIND IT YOURSELF. suggest_visuals shows where the film is bare; gather_media fetches clips, pictures, music, sounds and memes for all of it in one call.
+edit_media then edits any photo, clip or sound itself: cut-outs, stickers, collages, colour, trims, voices, echoes. find_media and grab_media do one at a time. Do not ask
 the human to fetch things. Do tell them about anything whose rights are unclear, and give them get_credits before publishing.
 BE FUNNY WITH CARE. suggest_gags finds openings, add_gag plays 26 classic jokes with timing and sound, bleep_words censors. One good joke beats five. Graphics must show true facts only.
 BE CREATIVE ON PURPOSE. Ask what each scene should make the viewer feel, then choose one idea and carry it through:
@@ -78,6 +80,11 @@ Leave quiet places: if everything is loud, nothing is. Every effect needs a reas
 Every apply_edits call is one undo step. Send related operations together; if one fails, none apply. Pass
 base_revision so you never overwrite someone else's edit. Ids change when clips are split or cut, so re-read
 get_timeline. Use only media you have the right to use."""
+
+
+def _width(times: list[float]) -> int:
+    """Frames get smaller as there are more of them, so a sheet stays cheap to look at."""
+    return 960 if len(times) == 1 else 480 if len(times) <= 4 else 320
 
 
 class ToolError(Exception):
@@ -268,11 +275,15 @@ class Studio:
     def get_editing_guide(self, access):
         return {"guide": GUIDE}
 
-    @tool("read", "List every edit operation apply_edits accepts, with parameters, limits and defaults. Pass names for only some of them.",
+    @tool("read", "How to use the operations of apply_edits. Pass names for their exact parameters, limits and defaults; without names every operation is listed in one line.",
           _obj(names={"type": "array", "items": S}))
     def describe_operations(self, access, names=None):
-        return {"operations": [s for s in D.ops_json_schema() if not names or s["title"] in names],
-                "text_presets": D.TEXT_PRESETS, "color_presets": D.COLOR_PRESETS}
+        if not names:
+            return {"operations": [f"{k}({', '.join(p + ('' if r[1] is D.REQ else '?') for p, r in v['params'].items())})" for k, v in D.OPS.items()], "next": "Pass names for details."}
+        if bad := [n for n in names if n not in D.OPS]:
+            raise ToolError(f"Unknown operation: {', '.join(bad)}. Known: {', '.join(D.OPS)}.")
+        return {"operations": [s for s in D.ops_json_schema() if s["title"] in names],
+                **({"text_presets": D.TEXT_PRESETS} if any("text" in n for n in names) else {}), **({"color_presets": D.COLOR_PRESETS} if "set_color" in names else {})}
 
     @tool("read", "List video projects.", _obj())
     def list_projects(self, access):
@@ -295,9 +306,33 @@ class Studio:
                     files.append({"path": p.relative_to(self.root).as_posix(), "size_mb": round(p.stat().st_size / 1e6, 2)})
         return {"files": files[:500], "total": len(files)}
 
-    @tool("read", "The whole edit: output, media, main clips with their timeline positions, overlays, audio, texts and captions.",
-          _obj(["project_id"], project_id=PID))
-    def get_timeline(self, access, project_id):
+    @tool("read", "The edit: main clips with their timeline positions, overlays, audio, texts, captions, media and settings. only and start/end keep the answer short; empty fields are left out.",
+          _obj(["project_id"], project_id=PID, only={"type": "array", "items": {"type": "string", "enum": list(TIMELINE_PARTS)}, "description": "Only these parts"},
+               start=_d(N, "Only what is on screen or heard from here (timeline seconds)", minimum=0), end=_d(N, "to here", minimum=0)))
+    def get_timeline(self, access, project_id, only=None, start=None, end=None):
+        out = self._view(project_id)
+        a, b = start or 0.0, 1e12 if end is None else end
+        if b <= a:
+            raise ToolError("end must be after start.")
+        if start is not None or end is not None:
+            def ends(i):
+                return i["end"] if i.get("end") is not None else i["start"] + i["duration"] if i.get("duration") else 1e12
+            for k in ("clips", "overlays", "audio", "texts", "captions"):
+                out[k] = [i for i in out[k] if i["start"] < b and ends(i) > a]
+            shown = {i.get("media_id") for k in ("clips", "overlays", "audio") for i in out[k]}
+            out["media"] = {k: m for k, m in out["media"].items() if k in shown}
+        if only:
+            out = {k: v for k, v in out.items() if k in only or k in ("project_id", "revision", "duration")}
+        elif len(out["captions"]) > 40:
+            out["captions_note"] = f"{len(out['captions'])} captions left out. Ask with only=[\"captions\"], best with start and end."
+            out["captions"] = []
+        for k in ("overlays", "audio", "texts"):
+            if k in out:
+                out[k] = [{a: b for a, b in i.items() if b is not None and b is not False and b != "" and b != [] and b != {}} for i in out[k]]
+        return out
+
+    def _view(self, project_id: str) -> dict[str, Any]:
+        """Everything on the timeline."""
         rev, doc = self.load(project_id)
         rows = [{"index": i, "start": r["start"], "end": r["end"],
                  **{k: v for k, v in r["clip"].items() if k != "origin" and (v or v == 0 and v is not False)}} for i, r in enumerate(D.layout(doc))]
@@ -316,7 +351,7 @@ class Studio:
         bad = [t for t in times if t < 0 or t > m["duration"]]
         if bad:
             raise ToolError(f"Times {bad} are outside 0-{m['duration']}s.")
-        width = 960 if len(times) == 1 else 480
+        width = _width(times)
         return {"media_id": media_id, "times": times,
                 "_jpeg": _sheet([(f"source {t:.2f}s", M.grab_frame(path, min(t, max(0, m["duration"] - 0.08)), width, m["kind"] == "image")) for t in times])}
 
@@ -332,7 +367,7 @@ class Studio:
         if bad:
             raise ToolError(f"Times {bad} are outside 0-{total}s.")
         return {"revision": rev, "times": times,
-                "_jpeg": _sheet([(f"{t:.2f}s", M.grab_frame(path, min(t, max(0, total - 0.08)), 960 if len(times) == 1 else 480)) for t in times])}
+                "_jpeg": _sheet([(f"{t:.2f}s", M.grab_frame(path, min(t, max(0, total - 0.08)), _width(times))) for t in times])}
 
     @tool("read", "HEAR footage as data: pauses, shot changes, loudness, brightness, and beats for music. Cached.",
           _obj(["project_id", "media_id"], project_id=PID, media_id=S, silence_db=_d(N, "Quieter than this counts as a pause", default=-35, minimum=-80, maximum=-10),
@@ -361,13 +396,14 @@ class Studio:
         return {"operation": {"op": "remove_source_ranges", "media_id": media_id, "ranges": ranges} if ranges else None,
                 "seconds_saved": round(sum(b - a for a, b in ranges), 2), "note": "Review the frames in each range before applying."}
 
-    @tool("read", "Get a media item's transcript (source seconds).", _obj(["project_id", "media_id"], project_id=PID, media_id=S))
-    def get_transcript(self, access, project_id, media_id):
+    @tool("read", "Get a media item's transcript (source seconds), sentence by sentence. words adds every word's time, which is long; get_script and cut_words cut by word without it.",
+          _obj(["project_id", "media_id"], project_id=PID, media_id=S, words=_d(B, "Times of every word", default=False)))
+    def get_transcript(self, access, project_id, media_id, words=False):
         m, _ = self._media(project_id, media_id)
         data = self._transcript(project_id, m)
         if data is None:
             raise ToolError("No transcript yet. Use transcribe_media or set_transcript.")
-        return {"media_id": media_id, "segments": data}
+        return {"media_id": media_id, "segments": data if words else [{k: v for k, v in s.items() if k != "words"} for s in data]}
 
     def _transcript(self, pid: str, m: dict[str, Any]) -> Any:
         return _read(self._dir(pid) / "transcripts" / f"{m['sha256'][:16]}.json")
@@ -487,7 +523,7 @@ class Studio:
             made = next(p for p in Path(tmp).iterdir() if p.suffix in (".mov", ".png"))
             return made.replace(folder / f"{stem}{made.suffix}")
 
-    def _register(self, pid: str, path: Path, author: str) -> dict[str, Any]:
+    def _register(self, pid: str, path: Path, author: str, name: str | None = None) -> dict[str, Any]:
         from assets.registry import compute_file_sha256
 
         if M.needs_drawing(path):
@@ -498,7 +534,7 @@ class Studio:
             for mid, m in doc["media"].items():
                 if m["sha256"] == sha:
                     return {"media_id": mid, "already_imported": True, **{k: v for k, v in m.items() if k != "sha256"}}
-            mid = f"{re.sub(r'[^a-zA-Z0-9]+', '_', path.stem).strip('_')[:32] or 'media'}_{sha[:6]}"
+            mid = f"{re.sub(r'[^a-zA-Z0-9]+', '_', name or path.stem).strip('_')[:20 if name else 32].strip('_') or 'media'}_{sha[:6]}"
             doc["media"][mid] = {"path": path.relative_to(self.root).as_posix(), "sha256": sha, **info}
             # Footage a human locked in the dashboard stays locked here.
             tl = self.root / "projects" / pid / "timeline"
@@ -1002,4 +1038,4 @@ class Studio:
         return folder / name if folder and (folder / name).is_file() else None
 
 
-from . import service_code, service_find, service_fun, service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)
+from . import service_code, service_easy, service_edit, service_find, service_fun, service_fx, service_make, service_pro  # noqa: E402,F401  (they add the finishing and creative tools to Studio)

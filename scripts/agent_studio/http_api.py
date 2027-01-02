@@ -125,14 +125,15 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         access = await run_in_threadpool(access_for, request)
         if access is None:
             return denied()
+        everything = request.query_params.get("tools") == "all"
         try:
             msg = await read_json(request)
         except ValueError:
             return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON."}}, status_code=400)
         if isinstance(msg, list):
-            replies = [r for m in msg[:50] if (r := await run_in_threadpool(mcp.handle, studio, access, m))]
+            replies = [r for m in msg[:50] if (r := await run_in_threadpool(mcp.handle, studio, access, m, everything))]
             return JSONResponse(replies) if replies else Response(status_code=202)
-        reply = await run_in_threadpool(mcp.handle, studio, access, msg)
+        reply = await run_in_threadpool(mcp.handle, studio, access, msg, everything)
         return JSONResponse(reply) if reply else Response(status_code=202)
 
     # Key management, the edit viewer and the Studio screen have no key of their own: the dashboard middleware only lets this computer reach them.

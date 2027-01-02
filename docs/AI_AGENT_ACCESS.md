@@ -26,6 +26,12 @@ curl -X POST http://127.0.0.1:8765/agent/v1/tools/apply_edits -H "Authorization:
 curl -T clip.mp4 http://127.0.0.1:8765/agent/v1/projects/demo/upload/clip.mp4 -H "Authorization: Bearer studio_..."
 ```
 
+### Few tokens by default
+
+An AI pays for every word it reads, so over MCP it first gets only the 23 everyday tools, about a quarter of the text of the full list. `find_tools("make music")` shows any other tool and `use_tool` runs it; calling one directly by name also works. To list everything from the start, add `--tools all` to `agent_mcp.py`, or `?tools=all` to the `/mcp` address.
+
+Answers are short too: `get_timeline` takes `only`, `start` and `end`, long caption lists and word times come only when asked for, sheets with many frames use smaller frames, and `view_library` shows all material in one picture.
+
 ## API keys
 
 Create keys in the **AI Access** tab or with `python scripts/agent_keys.py create "My agent"`. A key is shown once; only its hash is stored, in the git-ignored `config/agent_keys.json`. Keys can be limited to some projects, set to expire, and revoked at any time.
@@ -93,12 +99,25 @@ The code is treated as hostile. It runs in the sandbox of the installed Chrome o
 
 | Tool | What it does |
 | :--- | :--- |
-| `find_media` | Searches blank meme templates (by name or feeling), pictures, sounds and clips, and returns a picture sheet to choose from |
+| `suggest_visuals` | Lists where the same shot stays up with nothing over it, with the words spoken there |
+| `gather_media` | Takes a list of needs (clips, pictures, music, sounds, memes), then searches, downloads and places them all in one call, and returns one picture sheet |
+| `find_media` | Searches blank meme templates (by name or feeling), pictures, music, sounds and clips, and returns a picture sheet to choose from |
 | `grab_media` | Downloads a result, or the best match for a query, and places it |
 | `make_meme` | Writes on a template or any picture and places it |
 | `get_credits` | The credit lines to publish, and what nobody has cleared |
 
-Sources: Imgflip (templates), Openverse and Wikimedia Commons, and Pixabay when its key is in `.env`. Pictures and sounds are limited to licences that allow changes and commercial use. **Meme templates are different: they are popular pictures whose owners have not given permission.** They are marked as not cleared, `check_edit` repeats it, and you decide. Search words leave this computer, so the AI is told never to put private details in them.
+Sources: Imgflip (templates), Openverse, Wikimedia Commons, NASA, two curated film collections of the Internet Archive, and Pixabay when its key is in `.env`. A clip that is longer than needed starts at its liveliest moment, which skips title cards. Pictures, clips, music and sounds are limited to licences that allow changes and commercial use. **Meme templates are different: they are popular pictures whose owners have not given permission.** They are marked as not cleared, `check_edit` repeats it, and you decide. Search words leave this computer, so the AI is told never to put private details in them.
+
+## Editing a photo, clip or sound itself
+
+`edit_media` runs a list of steps over anything in the project, filmed, made or found, and returns a new item with a before/after picture. The original is kept, and its source and licence carry over. `replace` puts the result in place of the original on the timeline.
+
+| For | Steps |
+| :--- | :--- |
+| Pictures | cut out the subject, sticker outline, shadow, new background, erase something small, round corners, border, paste others on top |
+| Pictures and clips | crop, extend to a new shape, resize, rotate, flip, automatic repair, colour, 12 looks, blur or pixelate (all or a box), sharpen, denoise, grain, vignette |
+| Clips | trim, cut, speed, reverse, boomerang, stabilise, mute, take a frame as a picture, take the sound |
+| Sounds, and the sound of clips | trim, cut, speed, pitch, loudness, noise, speech clean-up, bass and treble, echo, telephone, reverse, loop, shorten silences |
 
 ## Jokes
 
@@ -157,11 +176,13 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 - `transcribe_media` needs a Whisper model under `models/`. Without one, the AI supplies the transcript through `set_transcript`.
 - Remotion templates are not available to AIs yet; titles and captions are drawn by FFmpeg.
 - Edits sent to other programs carry cuts, speeds, levels, dissolves and markers, not grades, titles or effects; the tool lists what was left behind. The XML has been checked for structure but not opened in Premiere or Resolve. AAF is not supported.
-- Not available, because they need AI models that are not installed: dubbing, lip-sync, removing a background without a green screen, tracking masks, and searching pictures by description. Lottie files, pixel sorting and colour management beyond Rec. 709 are also missing.
+- Not available, because they need AI models that are not installed: dubbing, lip-sync, removing the background of a moving clip without a green screen, tracking masks, and searching pictures by description. Lottie files, pixel sorting and colour management beyond Rec. 709 are also missing.
 - `make_music` is simple electronic music built from rules, not a recording or an AI composition.
 - `make_graphic` draws Latin, Greek and Cyrillic letters only. For Tamil and other scripts use titles (`add_text`).
 - `track_object` matches appearance. It reports where it lost the object; before relying on it to hide a person, watch the whole range.
 - Coded animations need Chrome or Edge. A title takes a few seconds and a full-screen ten-second animation about a minute, and a shader on a long clip slows its export.
+- `remove_background` on a picture works by colour and outline, not by understanding it. It needs one whole subject with a box round it; hair and busy backgrounds come out rough.
+- Found media is matched by its title. `gather_media` says when a title does not mention what was asked for; the AI should look at it.
 - Online libraries sometimes refuse or time out; `find_media` says which. Licences are as the libraries state them, so check anything important. Pexels can be searched but not downloaded from.
 - `suggest_gags` matches words and pauses. It does not understand humour; the connected AI has to.
 
@@ -177,6 +198,7 @@ AI --REST------- /agent/v1/ ------------+                                 \- ren
 .venv\Scripts\python.exe scripts\agent_studio\test_fx.py
 .venv\Scripts\python.exe scripts\agent_studio\test_make.py
 .venv\Scripts\python.exe scripts\agent_studio\test_code.py
+.venv\Scripts\python.exe scripts\agent_studio\test_edit.py
 ```
 
 They generate their own media, so they run on a clean clone.
