@@ -113,8 +113,11 @@ Tests requiring excluded private development fixtures (`raw/phase4_real_test.mp4
 - **Historical Phase Reports:** [docs/reports/](docs/reports/)
 - **Final Publication & Hygiene Audit:** [docs/V1_PUBLICATION_REPORT.md](docs/V1_PUBLICATION_REPORT.md)
 - **Creator Reference Profiles:** [config/creator-reference-profiles.md](config/creator-reference-profiles.md)
+- **AI Access (MCP + REST API for external AI editors):** [docs/AI_AGENT_ACCESS.md](docs/AI_AGENT_ACCESS.md)
 
 ## 9. License & Contributing
+
+**Contributors:** [THARUN-V007](https://github.com/THARUN-V007) (owner), [vincenzo-afk](https://github.com/vincenzo-afk) (collaborator)
 
 Licensed under the existing repository **[LICENSE](LICENSE)** (Apache License 2.0). Third-party packages retain their own licenses (`requirements-lock.txt`, `motion-engine/package-lock.json`, `motion-engine/skills-lock.json`). Do not redistribute third-party media or creator reference clips without permission.
 

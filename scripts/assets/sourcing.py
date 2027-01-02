@@ -136,7 +136,7 @@ def search_wikimedia_commons(
         }
     )
     url = f"https://commons.wikimedia.org/w/api.php?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TharunAIStudio/5.0 (local editorial tool)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ai-video-editor/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -205,7 +205,7 @@ def search_pexels(
             pass
     endpoint = "https://api.pexels.com/videos/search" if media_type == "videos" else "https://api.pexels.com/v1/search"
     url = f"{endpoint}?{urllib.parse.urlencode({'query': query, 'per_page': max(1, min(10, limit))})}"
-    req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": "TharunAIStudio/5.0"})
+    req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": "ai-video-editor/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -341,7 +341,7 @@ def search_pixabay(
     if orientation in ("horizontal", "vertical") and media_type != "videos":
         params["orientation"] = orientation
     url = f"{base}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "TharunAIStudio/5B.4 (local editorial tool)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ai-video-editor/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             rate_rem = resp.headers.get("X-RateLimit-Remaining")

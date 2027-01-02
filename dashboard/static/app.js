@@ -492,6 +492,9 @@ document.querySelectorAll(".nav-tab").forEach((btn) => {
       loadAssetRegistry();
     } else if (tab === "references") {
       loadReferences();
+    } else if (tab === "agents") {
+      loadAgentKeys().catch((e) => toast(e.message));
+      loadAgentEdits().catch((e) => toast(e.message));
     }
   });
 });
@@ -1790,6 +1793,84 @@ $("rejectAllPendingBtn").addEventListener("click", async () => {
   });
   toast(`Rejected ${res.count} pending proposal(s).`);
   loadProject(activeProjectId, { preserveVideo: true });
+});
+
+/* ---------- AI Access: API keys and connection details for external AIs ---------- */
+let agentRoot = "";
+
+function showAgentConnect(key) {
+  const shown = key || "YOUR_KEY";
+  const mcpUrl = `${location.origin}/mcp`;
+  const root = agentRoot.replace(/\\/g, "/");
+  $("agentConnect").innerHTML = `
+    ${key ? `<p><strong>Copy this key now. It will not be shown again.</strong></p>
+    <div class="row gap"><input id="agentNewKey" readonly aria-label="New API key" value="${esc(key)}" /><button id="agentCopyKey" class="btn sm" type="button">Copy</button></div>` : ""}
+    <p class="hint">MCP over HTTP, e.g. Claude Code (this dashboard must be running):</p>
+    <pre class="codebox">claude mcp add --transport http ai-studio ${esc(mcpUrl)} --header "Authorization: Bearer ${esc(shown)}"</pre>
+    <p class="hint">MCP for an app on this computer (no key and no dashboard needed):</p>
+    <pre class="codebox">${esc(JSON.stringify({ mcpServers: { "ai-studio": { command: `${root}/.venv/Scripts/python.exe`, args: [`${root}/scripts/agent_mcp.py`] } } }, null, 2))}</pre>
+    <p class="hint">REST, for any other AI or script. Full description: <a style="color:inherit" href="/agent/v1/openapi.json" target="_blank" rel="noopener">openapi.json</a></p>
+    <pre class="codebox">curl -X POST ${esc(location.origin)}/agent/v1/tools/list_projects -H "Authorization: Bearer ${esc(shown)}" -H "Content-Type: application/json" -d "{}"</pre>`;
+  $("agentCopyKey")?.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(key); toast("Key copied."); } catch { $("agentNewKey").select(); }
+  });
+}
+
+async function loadAgentKeys(newKey = null) {
+  const data = await api("/api/agent-keys");
+  agentRoot = data.studio_root;
+  if (!$("agentKeyScopes").children.length) {
+    $("agentKeyScopes").innerHTML = Object.entries(data.scopes).map(([k, v]) =>
+      `<label class="hint"><input type="checkbox" style="width:auto" value="${esc(k)}"${data.default_scopes.includes(k) ? " checked" : ""}> <strong>${esc(k)}</strong>: ${esc(v)}</label>`).join("");
+  }
+  $("agentKeyList").innerHTML = data.keys.length ? data.keys.map((k) => `
+    <div class="row between">
+      <span>${esc(k.name)} <code>…${esc(k.hint)}</code> <span class="hint">${esc(k.scopes.join(", "))}${k.projects ? ` · only ${esc(k.projects.join(", "))}` : ""} · ${k.last_used_at ? `last used ${esc(new Date(k.last_used_at).toLocaleString())}` : "never used"}${k.expires_at ? ` · expires ${esc(new Date(k.expires_at).toLocaleDateString())}` : ""}</span></span>
+      ${k.revoked ? `<span class="badge muted">Revoked</span>` : `<button class="btn sm ghost" type="button" data-revoke="${esc(k.id)}">Revoke</button>`}
+    </div>`).join("") : `<p class="hint">No keys yet.</p>`;
+  showAgentConnect(newKey);
+}
+
+$("agentKeyForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const projects = $("agentKeyProjects").value.split(",").map((x) => x.trim()).filter(Boolean);
+  try {
+    const res = await api("/api/agent-keys", { method: "POST", body: JSON.stringify({
+      name: $("agentKeyName").value,
+      scopes: [...document.querySelectorAll("#agentKeyScopes input:checked")].map((x) => x.value),
+      projects: projects.length ? projects : null,
+      days: $("agentKeyDays").value ? Number($("agentKeyDays").value) : null,
+    }) });
+    e.target.reset();
+    await loadAgentKeys(res.api_key);
+  } catch (err) { toast(err.message); }
+});
+
+$("agentKeyList").addEventListener("click", async (e) => {
+  const id = e.target.dataset?.revoke;
+  if (!id) return;
+  try {
+    await api(`/api/agent-keys/${id}/revoke`, { method: "POST" });
+    toast("Key revoked.");
+    await loadAgentKeys();
+  } catch (err) { toast(err.message); }
+});
+
+async function loadAgentEdits() {
+  const { edits } = await api("/api/agent-edits");
+  $("agentEditList").innerHTML = edits.length ? edits.map((e) => `
+    <div class="stack">
+      <span><strong>${esc(e.project_id)}</strong> <span class="hint">${esc(e.revision)} · ${Number(e.duration).toFixed(1)}s · ${esc(e.summary)} (${esc(e.author)})</span></span>
+      ${e.files.length ? `<div class="row gap" style="flex-wrap:wrap">${e.files.map((f) => `<button class="btn sm ghost" type="button" title="${esc(f.name)}" data-watch="/api/agent-edits/${encodeURIComponent(e.project_id)}/${f.kind}/${encodeURIComponent(f.name)}">Watch ${f.kind === "exports" ? "export" : "current preview"}</button>`).join("")}</div>` : `<span class="hint">Nothing rendered for the current revision yet.</span>`}
+    </div>`).join("") : `<p class="hint">No AI has edited anything yet.</p>`;
+}
+
+$("agentEditsRefresh").addEventListener("click", () => loadAgentEdits().catch((e) => toast(e.message)));
+$("agentEditList").addEventListener("click", (e) => {
+  const src = e.target.dataset?.watch;
+  if (!src) return;
+  $("agentEditPlayer").src = src;
+  $("agentEditPlayer").play().catch(() => {});
 });
 
 /* Keyboard shortcuts (ignored while typing in form fields or contenteditable) */
