@@ -79,6 +79,19 @@ class Basics(RenderCase):
         for t, color in ((0.5, "red"), (4.5, "white"), (5.5, "green"), (8.5, "red"), (9.5, "blue"), (10.5, (255, 0, 255)), (11.5, (16, 32, 48))):
             self.assertColor(self.pixel(out, t), color)
 
+    def test_footage_with_other_colour_tags_joins_stills(self):
+        # Browser and phone recordings can place chroma differently from stills and plain cards.
+        M.run_ffmpeg(["-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-vf", "format=yuv420p,setparams=chroma_location=center",
+                      "-c:v", "libx264", "-chroma_sample_location", "center", str(self.dir / "centre.mp4")])
+        doc = self.doc(w=320, h=180)
+        doc["media"]["centre"] = {"path": "centre.mp4", "sha256": "centre", **M.probe(self.dir / "centre.mp4")}
+        doc = self.edit(doc, {"op": "add_clip", "media_id": "centre"}, {"op": "add_freeze_frame", "media_id": "centre", "at": 1, "duration": 1},
+                        {"op": "add_solid", "color": "#0000FF", "duration": 1}, {"op": "add_clip", "media_id": "centre", "out": 1})
+        out, info = self.render(doc)
+        self.assertAlmostEqual(info["duration"], 5)
+        self.assertColor(self.pixel(out, 3.5), (0, 0, 255))
+        self.assertColor(self.pixel(out, 4.5), "red")
+
     def test_export_is_full_size_and_loudness_hits_target(self):
         doc = self.doc({"op": "add_clip", "media_id": "talk", "out": 4}, w=1080, h=1920)
         out, info = self.render(doc, "export")
@@ -147,6 +160,28 @@ class Looks(RenderCase):
         r, g, b_ = self.pixel(out, 2.5)
         self.assertLess(max(r, g, b_) - min(r, g, b_), 12)
 
+    def test_blurred_area_stays_hidden_in_every_shape(self):
+        # Fine stripes stand in for something private at one spot of a wide picture.
+        M.run_ffmpeg(["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1", "-vf",
+                      "format=gray,geq=lum='if(between(X,200,300)*between(Y,100,200),255*mod(floor(X/5),2),0)',format=yuv420p", str(self.dir / "private.mp4")])
+
+        def stripes(shape, **crop):
+            for hide in (False, True):
+                doc = self.doc(w=shape[0], h=shape[1])
+                doc["media"]["private"] = {"path": "private.mp4", "sha256": "private", **M.probe(self.dir / "private.mp4")}
+                doc = self.edit(doc, {"op": "add_clip", "media_id": "private", **crop})
+                if hide:
+                    doc = self.edit(doc, {"op": "blur_region", "clip_id": doc["clips"][0]["id"], "x": 0.27, "y": 0.23, "w": 0.24, "h": 0.38})
+                img = Image.open(io.BytesIO(M.grab_frame(self.render(doc)[0], 0.5, 4000))).convert("L")
+                row = [max(img.getpixel((x, y)) for y in (round(img.height * 0.417),)) for x in range(img.width)]
+                yield max(abs(a - b) for a, b in zip(row, row[6:]))
+        for shape, crop in (((640, 360), {}), ((360, 640), {"focus_x": 0.34})):
+            shown, hidden = stripes(shape, **crop)
+            self.assertGreater(shown, 120)
+            self.assertLess(hidden, 60)
+        doc_fit = list(stripes((360, 640), fit="contain"))  # the stripes sit in the letterboxed picture here
+        self.assertLess(doc_fit[1], 60)
+
     def test_stabilise_clean_voice_and_slow_motion_run(self):
         doc = self.doc({"op": "add_clip", "media_id": "talk", "in": 1, "out": 2.5, "speed": 0.5, "stabilize": True, "clean_voice": True,
                         "smooth_slowmo": True, "fade_in": 0.3, "fade_out": 0.3, "volume_db": -3}, w=320, h=180)
@@ -168,6 +203,15 @@ class Looks(RenderCase):
         self.assertGreater(sum(img.histogram()[200:]), 200, "no bright title pixels on the black card")
         cap = Image.open(io.BytesIO(M.grab_frame(out, 3, 4000))).convert("RGB").crop((0, int(img.height * 0.75), img.width, int(img.height * 0.9)))
         self.assertGreater(sum(1 for p in cap.get_flattened_data() if min(p) > 200), 50, "no caption on the red clip")
+
+
+class CaptionTiming(unittest.TestCase):
+    def test_one_caption_at_a_time(self):
+        doc = D.new_document()
+        doc["captions"] = [{"id": "a", "start": 1, "end": 2, "text": "x y z", "words": [
+            {"text": "x", "start": 1, "end": 1.2}, {"text": "y", "start": 2.5, "end": 2.6}, {"text": "z", "start": 1.1, "end": 1.3}]}]
+        times = [line.split(",")[1:3] for line in build_ass(doc).splitlines() if line.startswith("Dialogue")]
+        self.assertEqual(times, [["0:00:01.00", "0:00:02.00"]])
 
 
 class Sound(RenderCase):

@@ -22,7 +22,7 @@ from typing import Any, Callable
 from .document import fps_fraction, layout
 from .media import SAFE_INPUT, MediaError, parse_loudness, probe, run_ffmpeg
 
-RENDERER_VERSION = "2"
+RENDERER_VERSION = "4"
 SR = 48000
 AFMT = f"aformat=sample_fmts=fltp:sample_rates={SR}:channel_layouts=stereo"
 SEGMENT_CACHE_LIMIT = 10 * 1024**3
@@ -198,6 +198,14 @@ class Renderer:
                 if c["smooth_slowmo"] and c["speed"] < 1:
                     chain.append(f"minterpolate=fps={R}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir")
                 chain.append(f"fps=fps={R}:start_time=0")
+            # Boxes are placed on the source picture, before any cropping, so what they hide stays hidden in every shape.
+            for i, g in enumerate(c["blur_regions"]):
+                pw, ph = (media["width"], media["height"]) if media else (W, H)
+                gw, gh = max(8, int(g["w"] * pw / 2) * 2), max(8, int(g["h"] * ph / 2) * 2)
+                gx, gy = max(0, min(pw - gw, int(g["x"] * pw / 2) * 2)), max(0, min(ph - gh, int(g["y"] * ph / 2) * 2))
+                stop = dur if g["end"] is None else g["end"]
+                chain.append(f"format=yuv420p,split[ra{i}][rb{i}];[rb{i}]crop={gw}:{gh}:{gx}:{gy},gblur=sigma={n(max(6, min(gw, gh) / 5))}[rc{i}];"
+                             f"[ra{i}][rc{i}]overlay={gx}:{gy}:enable='between(t,{n(g['start'])},{n(stop)})'")
             if c["kind"] != "solid":
                 fx, fy = n(c["focus_x"]), n(c["focus_y"])
                 flags = "flags=lanczos:out_color_matrix=bt709:out_range=tv"
@@ -216,12 +224,6 @@ class Renderer:
                     chain.append(f"split[bga][fga];[bga]{fill},gblur=sigma={n(40 * self.scale)},eq=brightness=-0.08[bgb];"
                                  f"[fga]{inside}[fgb];[bgb][fgb]overlay=(W-w)/2:(H-h)/2")
             chain.append("setsar=1,format=yuv420p")
-            for i, g in enumerate(c["blur_regions"]):
-                gw, gh = max(8, int(g["w"] * W / 2) * 2), max(8, int(g["h"] * H / 2) * 2)
-                gx, gy = min(W - gw, int(g["x"] * W / 2) * 2), min(H - gh, int(g["y"] * H / 2) * 2)
-                stop = dur if g["end"] is None else g["end"]
-                chain.append(f"split[ra{i}][rb{i}];[rb{i}]crop={gw}:{gh}:{gx}:{gy},gblur=sigma={n(max(6, min(gw, gh) / 5))}[rc{i}];"
-                             f"[ra{i}][rc{i}]overlay={gx}:{gy}:enable='between(t,{n(g['start'])},{n(stop)})'")
             lut = None
             if c["color"].get("lut_media_id"):
                 lut = "grade.cube"
@@ -235,7 +237,10 @@ class Renderer:
             if c["fade_out"] > 0:
                 d = min(c["fade_out"], dur)
                 chain.append(f"fade=t=out:st={n(dur - d)}:d={n(d)}")
-            chain.append(f"tpad=stop_mode=clone:stop=-1,trim=end_frame={row['frames']},setpts=N/({R})/TB,format=yuv420p")
+            chain.append(f"tpad=stop_mode=clone:stop=-1,trim=end_frame={row['frames']},setpts=N/({R})/TB,format=yuv420p,"
+                         # Every segment must look the same to FFmpeg: any difference at a hard cut restarts its
+                         # filters, which would drop everything after the cut.
+                         "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709:chroma_location=left")
             graph = "[0:v:0]" + ",".join(chain) + "[v]"
 
             samples = round(row["frames"] / self.fps * SR)
@@ -558,9 +563,10 @@ def build_ass(doc: dict[str, Any]) -> str:
                 continue
             # One event per spoken word, each showing the whole card; only the first one animates in.
             words = c["words"]
+            b = c["start"]
             for k, w in enumerate(words):
-                a = c["start"] if k == 0 else w["start"]
-                b = c["end"] if k == len(words) - 1 else min(words[k + 1]["start"], c["end"])
+                a = b  # each word takes over exactly where the last one stopped, so two can never be drawn at once
+                b = c["end"] if k == len(words) - 1 else min(max(a, words[k + 1]["start"]), c["end"])
                 body = " ".join(f"{{\\1c{on}}}{_ass_text(case(v['text']))}{{\\1c{off}}}" if j == k else _ass_text(case(v["text"])) for j, v in enumerate(words))
                 anim = s["animation"] if k == 0 else "none"
                 tags = _motion(anim, x, y, W, H).replace("\\fad(60,80)", "\\fad(60,0)").replace(",300)", ",0)").replace(",200)", ",0)")

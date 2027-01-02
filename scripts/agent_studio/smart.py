@@ -166,11 +166,19 @@ def find_mistakes(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**m, "start": round(m["start"], 3), "end": round(m["end"], 3)} for m in sorted(out, key=lambda m: m["start"])]
 
 
-def merge(ranges: list[list[float]], skip: list[tuple[float, float]] = []) -> list[list[float]]:
-    """Join overlapping ranges, leaving out any that touch a protected one."""
+def misplaced_words(segments: list[dict[str, Any]], speech: list[list[float]]) -> float:
+    """Share of timed words that fall where nobody is speaking: a sign that the transcript's times are off."""
+    words = [w for s in segments for w in s.get("words") or []]
+    off = [w for w in words if not any(a - 0.15 <= (w["start"] + w["end"]) / 2 <= b + 0.15 for a, b in speech)]
+    return len(off) / len(words) if words else 0.0
+
+
+def merge(ranges: list[list[float]], skip: list[tuple[float, float]] = [], words: list[dict[str, Any]] = []) -> list[list[float]]:
+    """Join ranges that overlap or leave only a wordless sliver between them, leaving out any that touch a protected one."""
     out: list[list[float]] = []
     for a, b in sorted(r for r in ranges if not any(r[0] < q and r[1] > p for p, q in skip)):
-        if out and a <= out[-1][1] + 0.05:
+        sliver = bool(out) and a - out[-1][1] < 0.3 and not any(out[-1][1] <= (w["start"] + w["end"]) / 2 <= a for w in words)
+        if sliver and not any(out[-1][1] < q and a > p for p, q in skip):
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])

@@ -40,6 +40,16 @@ class Findings(unittest.TestCase):
         self.assertEqual(kept, [[10, 14]])
         self.assertEqual(cut, [[0, 0.85], [4.15, 6.85], [19.15, 20]])
 
+    def test_slivers_between_cuts_go_but_words_stay(self):
+        word = [{"start": 1.05, "end": 1.15, "text": "I"}]
+        self.assertEqual(smart.merge([[0, 1], [1.2, 2]]), [[0, 2]])
+        self.assertEqual(smart.merge([[0, 1], [1.2, 2]], words=word), [[0, 1], [1.2, 2]])
+        self.assertEqual(smart.merge([[0, 1], [1.2, 2]], [(1.05, 1.15)]), [[0, 1], [1.2, 2]])
+
+    def test_badly_timed_transcript_is_noticed(self):
+        self.assertEqual(smart.misplaced_words([words("a b c d")], [[0, 2]]), 0)
+        self.assertEqual(smart.misplaced_words([words("a b c d")], [[0, 0.8]]), 0.25)
+
     def test_protected_ranges_are_left_out(self):
         self.assertEqual(smart.merge([[0, 1], [1.02, 2], [5, 6]], [(5.5, 7)]), [[0, 2]])
 

@@ -406,7 +406,10 @@ class Studio:
         if path.is_file():
             log = M.run_ffmpeg(["-i", str(path), "-vf", "blackdetect=d=0.3:pix_th=0.06", "-af",
                                 "silencedetect=noise=-50dB:d=2,ebur128=peak=true:framelog=quiet", "-f", "null", "-"])
-            issues += [f"Black picture from {a}s to {b}s." for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log)]
+            for a, b in re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", log):
+                titled = sum(max(0, min(t["end"], float(b)) - max(t["start"], float(a))) for t in doc["texts"])
+                if titled < (float(b) - float(a)) / 2:  # a title on a dark card is meant to be dark
+                    issues.append(f"Black picture from {a}s to {b}s.")
             issues += [f"No sound for 2s or more from {float(a):.1f}s." for a in re.findall(r"silence_start: (-?[\d.]+)", log)]
             loud = result["loudness"] = M.parse_loudness(log)
             if loud["integrated_lufs"] > -60 and abs(loud["integrated_lufs"] - doc["master"]["target_lufs"]) > 2:
@@ -500,6 +503,11 @@ class Studio:
         for s in segments:
             if not 0 <= s["start"] < s["end"] <= m["duration"] + 0.5:
                 raise ToolError(f"Segment {s['start']}-{s['end']} is outside the media (0-{m['duration']}s).")
+            last = s["start"] - 0.5
+            for w in s.get("words") or []:
+                if not last <= w["start"] < w["end"] <= s["end"] + 0.5:
+                    raise ToolError(f"Word '{w['text']}' at {w['start']}-{w['end']} is out of order, empty, or outside its segment ({s['start']}-{s['end']}). Nothing was saved.")
+                last = w["start"]
         _write(self._dir(project_id) / "transcripts" / f"{m['sha256'][:16]}.json", sorted(segments, key=lambda s: s["start"]))
         return {"segments": len(segments)}
 
@@ -663,6 +671,8 @@ class Studio:
                     report["notes"].append(f"No speech in {mid}; kept whole.")
                 segs = self._transcript(project_id, m)
                 spoken = spoken or bool(segs)
+                if segs and speech and (off := smart.misplaced_words(segs, speech)) > 0.08:
+                    report["notes"].append(f"WARNING: {off:.0%} of the words in the transcript of {mid} are timed where nobody is speaking. Fix its times, or cuts and captions will be wrong.")
                 if segs:
                     found += smart.find_mistakes(segs)
                     if not any(s.get("words") for s in segs):
@@ -670,7 +680,7 @@ class Studio:
                 elif speech:
                     report["notes"].append(f"{mid} has speech but no transcript: no captions, and fillers and retakes were not looked for.")
                 locks = [(p["start"], p["end"]) for p in doc["protected"] if p["media_id"] == mid]
-                ranges = smart.merge([[f["start"], f["end"]] for f in found], locks)
+                ranges = smart.merge([[f["start"], f["end"]] for f in found], locks, [w for s in segs or [] for w in s.get("words") or []])
                 if ranges and media_ids.index(mid) == k:
                     ops.append({"op": "remove_source_ranges", "media_id": mid, "ranges": ranges})
                     report["cut"] += [{"media_id": mid, **f} for f in found if any(a <= f["start"] and f["end"] <= b for a, b in ranges)]
@@ -689,7 +699,9 @@ class Studio:
                 by_media.setdefault(c["media_id"], []).append(light[c["id"]])
             # Match whole recordings, not pieces: correcting each piece would make one shot flicker.
             means = {mid: sum(v) / len(v) for mid, v in by_media.items()}
-            goal = min(0.55, max(0.35, sorted(means.values())[len(means) // 2]))
+            # Only even recordings out against each other: a lone dark picture may be dark by design (a night scene, a dark app).
+            goal = sorted(means.values())[len(means) // 2]
+            report["notes"] += [f"{mid} looks dark. If that is not intended, raise exposure with set_color." for mid, v in means.items() if v < 0.2]
             tight = False
             for prev, c in zip([None, *doc["clips"]], doc["clips"]):
                 ev = max(-0.7, min(0.7, 0.7 * smart.np.log2(goal / max(0.02, means[c["media_id"]]))))
@@ -724,7 +736,7 @@ class Studio:
         if not segs or not any(s.get("words") for s in segs):
             raise ToolError("This needs a transcript with word times. Use transcribe_media, or set_transcript with 'words'.")
         found = smart.find_mistakes(segs)
-        ranges = smart.merge([[f["start"], f["end"]] for f in found])
+        ranges = smart.merge([[f["start"], f["end"]] for f in found], words=[w for s in segs for w in s.get("words") or []])
         return {"mistakes": found, "operation": {"op": "remove_source_ranges", "media_id": media_id, "ranges": ranges} if ranges else None}
 
     @tool("edit", "Reframe automatically: follow the subject so a wide shot works in a vertical or square frame. It tracks movement and skin tones, not identity, so check the frames; set_focus_track corrects it.",
@@ -894,6 +906,19 @@ class Studio:
             raise ToolError(f"No job '{job_id}' in project '{project_id}'.")
         self.jobs.cancel(job_id)
         return {"job_id": job_id, "state": "cancelling"}
+
+    def edits_overview(self) -> list[dict[str, Any]]:
+        """Projects an AI has edited, with what can be watched, newest first (for the dashboard)."""
+        out = []
+        for state in (self.root / "projects").glob("*/agent_edit/state.json"):
+            pid = state.parent.parent.name
+            rev, doc = self.load(pid)
+            preview = self._preview_path(pid, doc)
+            exports = sorted((self.root / "output" / pid).glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)[:5]
+            last = self._state(pid)["history"][-1]
+            out.append({"project_id": pid, "revision": rev, "duration": D.duration(doc), "summary": last["summary"], "author": last["author"], "at": last["at"],
+                        "files": [{"kind": "exports", "name": p.name} for p in exports] + ([{"kind": "previews", "name": preview.name}] if preview.is_file() else [])})
+        return sorted(out, key=lambda e: e["at"], reverse=True)
 
     def rendered_file(self, pid: str, kind: str, name: str) -> Path | None:
         """A finished preview or export, for download."""

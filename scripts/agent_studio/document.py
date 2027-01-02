@@ -117,7 +117,7 @@ OPS: dict[str, dict[str, Any]] = {
     "set_effects": {"doc": "Visual effects on a clip; omitted ones are cleared.",
                     "params": {"clip_id": (STR, REQ), "blur": (NUM, 0, 0, 50), "grain": (NUM, 0, 0, 50), "vignette": (BOOL, False),
                                "grayscale": (BOOL, False), "flip_h": (BOOL, False), "sharpen": (NUM, 0, 0, 2), "rgb_split": (INT, 0, 0, 40)}},
-    "blur_region": {"doc": "Hide a face, plate or screen: blur box x,y,w,h (0-1, top-left origin) on a clip; start/end are seconds from clip start.",
+    "blur_region": {"doc": "Hide a face, plate or screen: blur box x,y,w,h (0-1, top-left origin) on a clip's SOURCE picture, so it stays put when the shape or zoom changes; start/end are seconds from clip start.",
                     "params": {"clip_id": (STR, REQ), "x": (NUM, REQ, 0, 1), "y": (NUM, REQ, 0, 1), "w": (NUM, REQ, 0.01, 1), "h": (NUM, REQ, 0.01, 1),
                                "start": (NUM, 0, 0, 86400), "end": (NUM, None, 0, 86400)}},
     "set_focus_track": {"doc": "Keep a moving subject in frame when cropping. points: [{t, x, y}], t in SOURCE seconds, x/y the subject's centre in the source picture (0-1). [] clears.",
@@ -728,6 +728,8 @@ def _words_of(seg: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _op_generate_captions(doc, p, ctx):
     cards: list[dict[str, Any]] = []
+    words: list[dict[str, Any]] = []
+    stops: set[int] = set()
     found = False
     for row in layout(doc):
         c = row["clip"]
@@ -735,22 +737,29 @@ def _op_generate_captions(doc, p, ctx):
             continue
         for seg in ctx["transcript"](c["media_id"]) or []:
             found = True
-            words = []
-            for w in _words_of(seg):
+            spoken = _words_of(seg)
+            for n, w in enumerate(spoken):
                 mid = (w["start"] + w["end"]) / 2  # a word belongs to the cut that holds its middle
                 if c["in"] <= mid < c["out"]:
                     words.append({"text": w["text"],
                                   "start": _r(row["start"] + max(0, _local_at(c, w["start"]))),
                                   "end": _r(min(row["end"], row["start"] + _local_at(c, w["end"])))})
-            group: list[dict[str, Any]] = []
-            for k, w in enumerate(words):
-                group.append(w)
-                last = k == len(words) - 1
-                pause = not last and words[k + 1]["start"] - w["end"] > 0.6
-                if last or pause or len(group) >= p["words_per_card"] or w["text"][-1:] in ".?!":
-                    cards.append({"id": _id("cap"), "start": group[0]["start"], "end": group[-1]["end"],
-                                  "text": " ".join(g["text"] for g in group), "words": group})
-                    group = []
+                    if n == len(spoken) - 1 or w["text"][-1:] in ".?!":
+                        stops.add(len(words) - 1)
+    # Cards follow the speech, not the cuts: a sentence that runs across a cut stays together.
+    group: list[dict[str, Any]] = []
+    for k, w in enumerate(words):
+        group.append(w)
+        stop = k in stops or k == len(words) - 1 or not -0.5 < words[k + 1]["start"] - w["end"] <= 0.6
+        if w["text"][-1:] in ",;:" and len(group) > 1:
+            stop = True  # break where the speaker takes a breath, not in the middle of a phrase
+        # Let a card run one word over rather than leave the sentence's last word alone on the next one.
+        orphan = not stop and (k + 1 in stops or k + 2 == len(words) or words[k + 1]["text"][-1:] in ",;:")
+        full = len(group) > p["words_per_card"] or (len(group) == p["words_per_card"] and (p["words_per_card"] < 3 or not orphan))
+        if stop or full:
+            cards.append({"id": _id("cap"), "start": group[0]["start"], "end": group[-1]["end"],
+                          "text": " ".join(g["text"] for g in group), "words": group})
+            group = []
     if not found:
         raise EditError("generate_captions: no transcript for the media on the timeline. Use transcribe_media or set_transcript, or set_captions.")
     cards.sort(key=lambda c: c["start"])

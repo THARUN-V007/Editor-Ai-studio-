@@ -494,6 +494,7 @@ document.querySelectorAll(".nav-tab").forEach((btn) => {
       loadReferences();
     } else if (tab === "agents") {
       loadAgentKeys().catch((e) => toast(e.message));
+      loadAgentEdits().catch((e) => toast(e.message));
     }
   });
 });
@@ -1853,6 +1854,23 @@ $("agentKeyList").addEventListener("click", async (e) => {
     toast("Key revoked.");
     await loadAgentKeys();
   } catch (err) { toast(err.message); }
+});
+
+async function loadAgentEdits() {
+  const { edits } = await api("/api/agent-edits");
+  $("agentEditList").innerHTML = edits.length ? edits.map((e) => `
+    <div class="stack">
+      <span><strong>${esc(e.project_id)}</strong> <span class="hint">${esc(e.revision)} · ${Number(e.duration).toFixed(1)}s · ${esc(e.summary)} (${esc(e.author)})</span></span>
+      ${e.files.length ? `<div class="row gap" style="flex-wrap:wrap">${e.files.map((f) => `<button class="btn sm ghost" type="button" title="${esc(f.name)}" data-watch="/api/agent-edits/${encodeURIComponent(e.project_id)}/${f.kind}/${encodeURIComponent(f.name)}">Watch ${f.kind === "exports" ? "export" : "current preview"}</button>`).join("")}</div>` : `<span class="hint">Nothing rendered for the current revision yet.</span>`}
+    </div>`).join("") : `<p class="hint">No AI has edited anything yet.</p>`;
+}
+
+$("agentEditsRefresh").addEventListener("click", () => loadAgentEdits().catch((e) => toast(e.message)));
+$("agentEditList").addEventListener("click", (e) => {
+  const src = e.target.dataset?.watch;
+  if (!src) return;
+  $("agentEditPlayer").src = src;
+  $("agentEditPlayer").play().catch(() => {});
 });
 
 /* Keyboard shortcuts (ignored while typing in form fields or contenteditable) */

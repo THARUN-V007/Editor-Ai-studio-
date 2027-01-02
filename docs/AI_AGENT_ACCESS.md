@@ -59,7 +59,7 @@ Each result is made of ordinary edits, so the AI can inspect, adjust or undo it.
 | :--- | :--- |
 | See and hear | `view_media_frames`, `analyze_media` (pauses, shot changes, loudness, beats), `transcribe_media`, `set_transcript` |
 | Cut | `add_clip`, `split_clip`, `trim_clip`, `move_clip`, `remove_range`, `remove_source_ranges`, `suggest_pause_cuts` |
-| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 20 transitions, colour grade and LUTs, effects, blurred regions |
+| Picture | speed, slow motion, reverse, freeze frames, stabilising, crop / fit / blurred background, animated zoom, 20 transitions, colour grade and LUTs, effects, blurred regions that stay on what they hide in every shape |
 | Layers | B-roll, picture-in-picture, logos, green screen, titles with animation |
 | Sound | voice clean-up, looping music that dips under speech, sound effects, voice-over, loudness to -14 LUFS |
 | Captions | word-by-word highlight, built from the transcript to match the current cut, plus `.srt` on export |
@@ -68,6 +68,8 @@ Each result is made of ordinary edits, so the AI can inspect, adjust or undo it.
 | Recover | `undo`, `redo`, `list_revisions`, `restore_revision` |
 
 `get_editing_guide` teaches the AI the working method, and `describe_operations` gives exact parameters.
+
+To watch the results yourself, open the **AI Access** tab: **AI edits** lists every project an AI has edited and plays its previews and exports.
 
 ## How it works
 

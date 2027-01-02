@@ -107,9 +107,24 @@ class Captions(unittest.TestCase):
         doc = edit(project(), {"op": "remove_range", "start": 5, "end": 9}, {"op": "generate_captions"}, transcript=lambda m: self.SEGS)
         self.assertEqual([c["text"] for c in doc["captions"]], ["one two three four"])
 
+    def test_last_word_is_not_left_alone(self):
+        segs = [{"start": 1, "end": 4, "text": "one two three four five six seven."}]
+        doc = edit(project(), {"op": "generate_captions", "words_per_card": 3}, transcript=lambda m: segs)
+        self.assertEqual([c["text"] for c in doc["captions"]], ["one two three", "four five six seven."])
+
     def test_needs_a_transcript(self):
         with self.assertRaisesRegex(D.EditError, "no transcript"):
             edit(project(), {"op": "generate_captions"})
+
+    def test_cards_break_at_commas(self):
+        segs = [{"start": 1, "end": 5, "text": "the AI can look at footage, cut it, and check its own work."}]
+        doc = edit(project(), {"op": "generate_captions"}, transcript=lambda m: segs)
+        self.assertEqual([c["text"] for c in doc["captions"]], ["the AI can look", "at footage,", "cut it,", "and check its own work."])
+
+    def test_sentence_stays_together_across_a_cut(self):
+        words = [{"text": t, "start": a, "end": a + 0.3} for t, a in (("Now", 1), ("um", 1.5), ("we", 2), ("can", 2.4), ("go.", 2.8), ("Next", 3.2), ("one", 3.5))]
+        doc = edit(project(), {"op": "remove_range", "start": 1.4, "end": 1.9}, {"op": "generate_captions"}, transcript=lambda m: [{"start": 1, "end": 4, "text": "", "words": words}])
+        self.assertEqual([c["text"] for c in doc["captions"]], ["Now we can go.", "Next one"])
 
 
 class Validation(unittest.TestCase):

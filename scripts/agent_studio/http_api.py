@@ -128,7 +128,7 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         reply = await run_in_threadpool(mcp.handle, studio, access, msg)
         return JSONResponse(reply) if reply else Response(status_code=202)
 
-    # Key management has no key of its own: the dashboard middleware only lets this computer reach it.
+    # Key management and the edit viewer have no key of their own: the dashboard middleware only lets this computer reach them.
     async def keys_list(request: Request) -> Response:
         return JSONResponse({"keys": keys.list(), "scopes": SCOPES, "default_scopes": DEFAULT_SCOPES, "studio_root": str(studio.root)})
 
@@ -144,7 +144,17 @@ def build_routes(studio: Studio, keys: KeyStore) -> list[Route]:
         ok = keys.revoke(request.path_params["key_id"])
         return JSONResponse({"ok": ok}, status_code=200 if ok else 404)
 
+    async def edits_list(request: Request) -> Response:
+        return JSONResponse({"edits": await run_in_threadpool(studio.edits_overview)})
+
+    async def edits_watch(request: Request) -> Response:
+        p = request.path_params
+        path = studio.rendered_file(p["project_id"], p["kind"], p["name"])
+        return FileResponse(str(path)) if path else JSONResponse({"error": "File not found."}, status_code=404)
+
     return [
+        Route("/api/agent-edits", edits_list, methods=["GET"]),
+        Route("/api/agent-edits/{project_id}/{kind}/{name}", edits_watch, methods=["GET"]),
         Route("/mcp", mcp_endpoint, methods=["POST"]),
         Route("/agent/v1/openapi.json", spec, methods=["GET"]),
         Route("/agent/v1/tools", tool_list, methods=["GET"]),

@@ -61,6 +61,10 @@ class Api(unittest.TestCase):
         self.assertEqual(prev["state"], "completed")
         self.assertTrue(self.ok("view_timeline_frames", project_id=pid, times=[1, 4])["image_base64"])
         self.assertIn("loudness", self.ok("check_edit", project_id=pid))
+        seen = next(e for e in self.client.get("/api/agent-edits").json()["edits"] if e["project_id"] == pid)
+        self.assertEqual((seen["revision"], seen["files"][0]["kind"]), (done["revision"], "previews"))
+        part = self.client.get(f"/api/agent-edits/{pid}/previews/{seen['files'][0]['name']}", headers={"Range": "bytes=0-99"})
+        self.assertEqual((part.status_code, len(part.content)), (206, 100))
         video = self.client.get(prev["download"], headers={"X-API-Key": self.full})
         self.assertEqual(video.content[4:8], b"ftyp")
         final = self.ok("export_video", project_id=pid, name="../../final", wait_seconds=100)
@@ -70,6 +74,18 @@ class Api(unittest.TestCase):
         self.assertEqual(self.ok("undo", project_id=pid)["revision"], first["revision"])
         self.assertEqual(self.ok("redo", project_id=pid)["revision"], done["revision"])
         self.assertEqual(self.ok("restore_revision", project_id=pid, revision=first["revision"])["duration"], 10)
+
+    def test_title_on_dark_card_is_not_black_picture(self):
+        for pid, extra in (("dark_title", [{"op": "add_text", "text": "Hi", "start": 0, "end": 2}]), ("dark_empty", [])):
+            self.ok("create_project", project_id=pid, width=320, height=180)
+            self.ok("apply_edits", project_id=pid, operations=[{"op": "add_solid", "duration": 2}, *extra])
+            self.ok("render_preview", project_id=pid, wait_seconds=60)
+            self.assertEqual(any("Black" in i for i in self.ok("check_edit", project_id=pid)["issues"]), not extra)
+
+    def test_words_out_of_order_are_refused(self):
+        mid = self.new("words")
+        seg = {"start": 1, "end": 3, "text": "a b", "words": [{"start": 2, "end": 2.2, "text": "a"}, {"start": 1, "end": 1.5, "text": "b"}]}
+        self.assertIn("out of order", self.post("set_transcript", project_id="words", media_id=mid, segments=[seg]).json()["error"])
 
     def test_stale_revision_is_refused(self):
         mid = self.new("conflict")
